@@ -1,0 +1,665 @@
+import React, { useState } from 'react';
+import {
+  CreditCard,
+  DollarSign,
+  Printer,
+  Search,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { store } from '../../lib/store';
+import type { Payment, PatientVisit, PaymentMethod } from '../../types';
+import { formatCurrency } from '../../lib/calculations';
+
+interface PaymentManagerProps {
+  visitForPaymentModal?: PatientVisit | null;
+  onClosePaymentModal?: () => void;
+}
+
+export const PaymentManager: React.FC<PaymentManagerProps> = ({
+  visitForPaymentModal,
+  onClosePaymentModal,
+}) => {
+  const currentStaff = store.getCurrentStaff();
+  const settings = store.getSettings();
+  const isSuperuser = currentStaff?.role === 'superuser';
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [methodFilter, setMethodFilter] = useState<string>('all');
+  const [selectedReceiptForPrint, setSelectedReceiptForPrint] = useState<Payment | null>(null);
+
+  // Standalone Record Payment Modal State
+  const [activeVisitForPay, setActiveVisitForPay] = useState<PatientVisit | null>(
+    visitForPaymentModal || null
+  );
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
+  const [paymentNotes, setPaymentNotes] = useState('');
+  const [recordError, setRecordError] = useState<string | null>(null);
+
+  // Transfer Verification Queue Modal (Superuser Only)
+  const [selectedTransferForVerify, setSelectedTransferForVerify] = useState<any | null>(null);
+  const [bankReference, setBankReference] = useState('');
+  const [verifyNotes, setVerifyNotes] = useState('');
+  const [verifyStatus, setVerifyStatus] = useState<'verified' | 'discrepancy'>('verified');
+
+  const payments = store.getPayments();
+  const transferQueue = store.getTransferVerifications();
+
+  // Update when prop changes
+  React.useEffect(() => {
+    if (visitForPaymentModal) {
+      setActiveVisitForPay(visitForPaymentModal);
+      setPaymentAmount(String(visitForPaymentModal.balance_amount));
+      setPaymentMethod('Cash');
+      setPaymentNotes('');
+      setRecordError(null);
+    }
+  }, [visitForPaymentModal]);
+
+  const filteredPayments = payments.filter((p) => {
+    const matchesSearch =
+      p.receipt_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.patient?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.patient?.patient_number.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesMethod = methodFilter === 'all' || p.payment_method === methodFilter;
+    return matchesSearch && matchesMethod;
+  });
+
+  const handleExecutePayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecordError(null);
+    if (!activeVisitForPay) return;
+
+    const amount = parseFloat(paymentAmount);
+    if (isNaN(amount) || amount <= 0) {
+      setRecordError('Payment amount must be greater than zero.');
+      return;
+    }
+
+    try {
+      const payment = store.recordPayment(
+        activeVisitForPay.id,
+        amount,
+        paymentMethod,
+        paymentNotes.trim() || undefined
+      );
+
+      // Offer immediate receipt printout
+      setSelectedReceiptForPrint(payment);
+      setActiveVisitForPay(null);
+      if (onClosePaymentModal) onClosePaymentModal();
+    } catch (err: unknown) {
+      setRecordError(err instanceof Error ? err.message : 'Failed to record payment.');
+    }
+  };
+
+  const handleOpenTransferVerify = (transfer: any) => {
+    setSelectedTransferForVerify(transfer);
+    setBankReference(transfer.bank_reference || '');
+    setVerifyNotes(transfer.notes || '');
+    setVerifyStatus('verified');
+  };
+
+  const handleCommitTransferVerification = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTransferForVerify) return;
+
+    try {
+      store.verifyTransfer(
+        selectedTransferForVerify.payment_id,
+        verifyStatus,
+        bankReference.trim() || undefined,
+        verifyNotes.trim() || undefined
+      );
+      setSelectedTransferForVerify(null);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Verification failed.');
+    }
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
+      {/* Top Header */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+          marginBottom: '1.5rem',
+        }}
+      >
+        <div>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 800 }}>Payment Recording & Receipts</h2>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+            Cash and Bank Transfer collections with instant receipt generation and superuser verification queue.
+          </p>
+        </div>
+
+        {/* Superuser Transfer Verification Badge */}
+        {isSuperuser && (
+          <div
+            style={{
+              padding: '0.45rem 0.85rem',
+              background: 'var(--purple-accent)',
+              borderRadius: 'var(--radius-md)',
+              color: '#fff',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <ShieldCheck size={16} />
+            <span>
+              Transfers Pending Verification:{' '}
+              {transferQueue.filter((t) => t.status === 'pending').length}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Superuser Transfer Verification Queue Banner */}
+      {isSuperuser && transferQueue.filter((t) => t.status === 'pending').length > 0 && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '1.25rem',
+            marginBottom: '1.5rem',
+            border: '1px solid rgba(168, 85, 247, 0.4)',
+            background: 'rgba(168, 85, 247, 0.08)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Clock size={16} style={{ color: 'var(--purple-accent)' }} />
+              Superuser Transfer Verification Queue (Requires Bank Confirmation)
+            </h3>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '0.85rem' }}>
+            {transferQueue
+              .filter((t) => t.status === 'pending')
+              .map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: '0.85rem',
+                    background: 'var(--bg-card)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--border-light)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                      {item.payment?.receipt_number}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      Amount: <strong>{formatCurrency(item.payment?.amount || 0, settings.currency_symbol)}</strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      Received by: {item.payment?.receiving_staff_name} • {item.payment?.business_date}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => handleOpenTransferVerify(item)}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Verify
+                  </button>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Filter Row */}
+      <div
+        className="glass-panel"
+        style={{
+          padding: '1rem',
+          marginBottom: '1.5rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <div style={{ position: 'relative', width: '320px' }}>
+          <Search
+            size={16}
+            style={{
+              position: 'absolute',
+              left: '0.85rem',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: 'var(--text-muted)',
+            }}
+          />
+          <input
+            type="text"
+            placeholder="Search receipt #, patient name or ID..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="form-input"
+            style={{ paddingLeft: '2.4rem' }}
+          />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Payment Method:</span>
+          <select
+            value={methodFilter}
+            onChange={(e) => setMethodFilter(e.target.value)}
+            className="form-select"
+            style={{ width: '160px' }}
+          >
+            <option value="all">All Methods</option>
+            <option value="Cash">Cash Collections</option>
+            <option value="Transfer">Bank Transfers</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Payments Table */}
+      <div className="glass-panel" style={{ overflow: 'hidden' }}>
+        <div className="table-responsive">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Receipt #</th>
+                <th>Patient Details</th>
+                <th>Amount Paid</th>
+                <th>Method</th>
+                <th>Receiving Staff</th>
+                <th>Business Date</th>
+                {isSuperuser && <th>Transfer Verification</th>}
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredPayments.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                    No payment transactions recorded. Record payments directly from Patient Visits.
+                  </td>
+                </tr>
+              ) : (
+                filteredPayments.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <span className="code-tag">{p.receipt_number}</span>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 700 }}>{p.patient?.full_name || 'Patient'}</div>
+                      <span className="code-tag" style={{ fontSize: '0.7rem' }}>
+                        {p.patient?.patient_number}
+                      </span>
+                    </td>
+                    <td>
+                      <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--emerald-accent)' }}>
+                        {formatCurrency(p.amount, settings.currency_symbol)}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`badge ${p.payment_method === 'Cash' ? 'badge-success' : 'badge-info'}`}>
+                        {p.payment_method}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.85rem' }}>{p.receiving_staff_name || 'Staff Member'}</td>
+                    <td style={{ fontSize: '0.82rem' }}>{p.business_date}</td>
+                    {isSuperuser && (
+                      <td>
+                        {p.payment_method === 'Transfer' ? (
+                          p.transfer_verification?.status === 'verified' ? (
+                            <span className="badge badge-success">
+                              <CheckCircle2 size={12} /> Bank Confirmed
+                            </span>
+                          ) : p.transfer_verification?.status === 'discrepancy' ? (
+                            <span className="badge badge-danger">
+                              <AlertCircle size={12} /> Discrepancy
+                            </span>
+                          ) : (
+                            <span className="badge badge-warning">
+                              <Clock size={12} /> Pending Verification
+                            </span>
+                          )
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>N/A (Cash)</span>
+                        )}
+                      </td>
+                    )}
+                    <td>
+                      <button
+                        onClick={() => setSelectedReceiptForPrint(p)}
+                        className="btn btn-secondary btn-sm"
+                        title="Print / View Receipt"
+                      >
+                        <Printer size={13} />
+                        <span>Receipt</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Record Payment Modal */}
+      {activeVisitForPay && (
+        <div className="modal-overlay" onClick={() => setActiveVisitForPay(null)}>
+          <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 700 }}>Record Payment for Visit</h3>
+              <button
+                onClick={() => {
+                  setActiveVisitForPay(null);
+                  if (onClosePaymentModal) onClosePaymentModal();
+                }}
+                className="btn btn-secondary btn-sm"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleExecutePayment}>
+              <div className="modal-body">
+                <div
+                  style={{
+                    background: 'var(--bg-input)',
+                    padding: '0.85rem',
+                    borderRadius: 'var(--radius-md)',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Patient:</span>
+                    <strong style={{ fontSize: '0.88rem' }}>{activeVisitForPay.patient?.full_name}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Visit ID:</span>
+                    <span className="code-tag">{activeVisitForPay.visit_number}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Outstanding Balance:</span>
+                    <strong style={{ color: 'var(--amber-warning)', fontSize: '0.95rem' }}>
+                      {formatCurrency(activeVisitForPay.balance_amount, settings.currency_symbol)}
+                    </strong>
+                  </div>
+                </div>
+
+                {recordError && (
+                  <div
+                    style={{
+                      padding: '0.65rem',
+                      background: 'var(--rose-subtle)',
+                      color: 'var(--rose-danger)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '0.85rem',
+                      marginBottom: '1rem',
+                    }}
+                  >
+                    {recordError}
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label">Payment Amount ({settings.currency_symbol}) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    autoFocus
+                    placeholder="0.00"
+                    value={paymentAmount}
+                    onChange={(e) => setPaymentAmount(e.target.value)}
+                    className="form-input"
+                    style={{ fontSize: '1.25rem', fontWeight: 700 }}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Payment Method *</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('Cash')}
+                      className={`btn ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ padding: '0.75rem' }}
+                    >
+                      <DollarSign size={16} />
+                      <span>Cash</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('Transfer')}
+                      className={`btn ${paymentMethod === 'Transfer' ? 'btn-cyan' : 'btn-secondary'}`}
+                      style={{ padding: '0.75rem' }}
+                    >
+                      <CreditCard size={16} />
+                      <span>Transfer</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Transaction Notes / Reference</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Cash collected by front desk / Transfer ref from patient"
+                    value={paymentNotes}
+                    onChange={(e) => setPaymentNotes(e.target.value)}
+                    className="form-input"
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveVisitForPay(null);
+                    if (onClosePaymentModal) onClosePaymentModal();
+                  }}
+                  className="btn btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save Payment & Print Receipt
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Receipt Modal */}
+      {selectedReceiptForPrint && (
+        <div className="modal-overlay" onClick={() => setSelectedReceiptForPrint(null)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '440px', background: '#fff', color: '#000' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header no-print" style={{ borderBottomColor: '#e2e8f0' }}>
+              <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#000' }}>Patient Official Receipt</h3>
+              <button
+                onClick={() => setSelectedReceiptForPrint(null)}
+                className="btn btn-secondary btn-sm"
+                style={{ color: '#000', borderColor: '#cbd5e1' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Printable Content */}
+            <div className="modal-body printable-document" style={{ padding: '1.5rem', fontFamily: 'var(--font-sans)', color: '#000' }}>
+              <div style={{ textAlign: 'center', borderBottom: '2px dashed #000', paddingBottom: '1rem', marginBottom: '1rem' }}>
+                <h2 style={{ fontSize: '1.2rem', fontWeight: 800, textTransform: 'uppercase' }}>
+                  {settings.lab_name}
+                </h2>
+                <div style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>{settings.lab_address}</div>
+                <div style={{ fontSize: '0.75rem' }}>Tel: {settings.lab_phone} | {settings.lab_email}</div>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, marginTop: '0.5rem', letterSpacing: '0.05em' }}>
+                  OFFICIAL PAYMENT RECEIPT
+                </div>
+              </div>
+
+              <div style={{ fontSize: '0.82rem', marginBottom: '1rem', lineHeight: 1.6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Receipt No:</span>
+                  <strong>{selectedReceiptForPrint.receipt_number}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Date:</span>
+                  <span>{new Date(selectedReceiptForPrint.created_at).toLocaleString()}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Patient Name:</span>
+                  <strong>{selectedReceiptForPrint.patient?.full_name}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Patient ID:</span>
+                  <span>{selectedReceiptForPrint.patient?.patient_number}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Payment Method:</span>
+                  <strong style={{ textTransform: 'uppercase' }}>{selectedReceiptForPrint.payment_method}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Receiving Staff:</span>
+                  <span>{selectedReceiptForPrint.receiving_staff_name}</span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  borderTop: '2px dashed #000',
+                  borderBottom: '2px dashed #000',
+                  padding: '0.75rem 0',
+                  margin: '1rem 0',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: '0.8rem', textTransform: 'uppercase' }}>Amount Paid</div>
+                <div style={{ fontSize: '1.6rem', fontWeight: 900 }}>
+                  {formatCurrency(selectedReceiptForPrint.amount, settings.currency_symbol)}
+                </div>
+              </div>
+
+              <div style={{ textAlign: 'center', fontSize: '0.72rem', color: '#475569', marginTop: '1rem' }}>
+                Thank you for choosing {settings.lab_name}.<br />
+                Retain this receipt for collection of test results.
+              </div>
+            </div>
+
+            <div className="modal-footer no-print" style={{ borderTopColor: '#e2e8f0', background: '#f8fafc' }}>
+              <button
+                type="button"
+                onClick={() => setSelectedReceiptForPrint(null)}
+                className="btn btn-secondary"
+                style={{ color: '#000', borderColor: '#cbd5e1' }}
+              >
+                Close
+              </button>
+              <button type="button" onClick={handlePrint} className="btn btn-primary">
+                <Printer size={15} />
+                <span>Print Receipt</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Superuser Transfer Verification Decision Modal */}
+      {selectedTransferForVerify && (
+        <div className="modal-overlay" onClick={() => setSelectedTransferForVerify(null)}>
+          <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Superuser Transfer Verification</h3>
+              <button onClick={() => setSelectedTransferForVerify(null)} className="btn btn-secondary btn-sm">
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleCommitTransferVerification}>
+              <div className="modal-body">
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+                  Confirm receipt of bank transfer on official laboratory bank account statement.
+                </p>
+
+                <div className="form-group">
+                  <label className="form-label">Verification Decision *</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setVerifyStatus('verified')}
+                      className={`btn ${verifyStatus === 'verified' ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      <CheckCircle2 size={16} />
+                      <span>Verified (Bank Match)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVerifyStatus('discrepancy')}
+                      className={`btn ${verifyStatus === 'discrepancy' ? 'btn-danger' : 'btn-secondary'}`}
+                    >
+                      <AlertCircle size={16} />
+                      <span>Mark Discrepancy</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Bank Transaction Reference / Session ID</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. NIP/090267/REF889102"
+                    value={bankReference}
+                    onChange={(e) => setBankReference(e.target.value)}
+                    className="form-input"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Verification Notes</label>
+                  <textarea
+                    rows={2}
+                    placeholder="e.g. Confirmed on FirstBank business statement at 14:15"
+                    value={verifyNotes}
+                    onChange={(e) => setVerifyNotes(e.target.value)}
+                    className="form-textarea"
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setSelectedTransferForVerify(null)} className="btn btn-secondary">
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Commit Verification
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
