@@ -13,6 +13,14 @@ const storageMap = new Map<string, string>();
 
 // Import Supabase test configuration helper
 import { setTestSupabaseClient } from '../src/lib/supabase.ts';
+import {
+  resetPasswordForEmail,
+  updateUserPassword,
+  adminCreateStaff,
+  listStaffProfiles,
+  updateStaffProfile,
+  deactivateStaffProfile,
+} from '../src/lib/dataAccess.ts';
 
 // 2. In-Memory Mock Supabase Database & Client
 const mockDbPatients = new Map<string, any>();
@@ -22,10 +30,15 @@ const mockDbPayments = new Map<string, any>();
 const mockDbTransfers = new Map<string, any>();
 const mockDbClosings = new Map<string, any>();
 const mockDbResults = new Map<string, any>();
+const mockDbStaffProfiles = new Map<string, any>();
 let mockNextPatientSeq = 1001;
 let mockNextVisitSeq = 5001;
 let mockAuthSession: any = { user: { id: 'staff-admin-01', email: 'director@mkmongunolab.ng' } };
 let mockRpcFailure: string | null = null;
+let mockEdgeFunctionFailure: string | null = null;
+let mockLastPasswordResetEmail: string | null = null;
+let mockLastPasswordResetRedirect: string | null = null;
+let mockLastUpdatedPassword: string | null = null;
 
 const createMockSupabase = () => ({
   auth: {
@@ -41,6 +54,18 @@ const createMockSupabase = () => ({
       data: { user: { id: 'staff-admin-01', email } },
       error: null,
     }),
+    resetPasswordForEmail: async (email: string, options?: any) => {
+      mockLastPasswordResetEmail = email;
+      mockLastPasswordResetRedirect = options?.redirectTo;
+      return { data: {}, error: null };
+    },
+    updateUser: async (attrs: any) => {
+      if (!attrs.password || attrs.password.length < 8) {
+        return { data: null, error: { message: 'Password must be at least 8 characters' } };
+      }
+      mockLastUpdatedPassword = attrs.password;
+      return { data: { user: { ...mockAuthSession?.user, ...attrs } }, error: null };
+    },
     signOut: async () => ({ error: null }),
   },
   rpc: async (fnName: string, args?: any) => {
@@ -311,11 +336,85 @@ const createMockSupabase = () => ({
     }
     return { data: null, error: { message: `Unknown RPC: ${fnName}` } };
   },
+  functions: {
+    invoke: async (fnName: string, options?: any) => {
+      if (fnName === 'admin-create-staff') {
+        const callerId = mockAuthSession?.user?.id;
+        if (!callerId) {
+          return { data: null, error: { message: 'Authentication required: missing or invalid authorization header', status: 401 } };
+        }
+        let callerProfile: any = null;
+        for (const p of mockDbStaffProfiles.values()) {
+          if (p.auth_user_id === callerId || p.id === callerId) {
+            callerProfile = p;
+            break;
+          }
+        }
+        if (!callerProfile || !callerProfile.is_active || callerProfile.role !== 'superuser') {
+          return { data: null, error: { message: 'Forbidden: caller is not an active superuser', status: 403 } };
+        }
+        const body = options?.body || {};
+        const { email, full_name, role, phone, can_enter_results, can_review_results, password } = body;
+        if (!email || !email.includes('@')) {
+          return { data: null, error: { message: 'Invalid or missing email', status: 400 } };
+        }
+        if (!full_name || full_name.trim().length < 2) {
+          return { data: null, error: { message: 'Full name must be at least 2 characters', status: 400 } };
+        }
+        if (!['superuser', 'normal_user'].includes(role)) {
+          return { data: null, error: { message: 'Invalid role. Permitted: superuser, normal_user', status: 400 } };
+        }
+        for (const p of mockDbStaffProfiles.values()) {
+          if (p.email.toLowerCase() === email.trim().toLowerCase()) {
+            return { data: null, error: { message: `A staff account with email "${email}" already exists.`, status: 409 } };
+          }
+        }
+        if (mockEdgeFunctionFailure === 'db_insert_error') {
+          return { data: null, error: { message: 'Compensating cleanup: Auth user was rolled back because profile creation failed', status: 500 } };
+        }
+        const newStaffId = 'staff-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        const newAuthUserId = 'auth-' + Date.now();
+        const newRecord = {
+          id: newStaffId,
+          auth_user_id: newAuthUserId,
+          email: email.trim().toLowerCase(),
+          full_name: full_name.trim(),
+          role,
+          phone: phone?.trim() || null,
+          can_enter_results: !!can_enter_results,
+          can_review_results: !!can_review_results,
+          is_active: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        mockDbStaffProfiles.set(newStaffId, newRecord);
+        return {
+          data: {
+            staff: newRecord,
+            auth_user_id: newAuthUserId,
+            temporary_password: password || 'mock-temp-pwd-1234',
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: { message: `Unknown function: ${fnName}`, status: 404 } };
+    },
+  },
   from: (table: string) => ({
     select: (_cols?: string) => ({
       eq: (col: string, val: any) => {
         const chain = {
           single: async () => {
+            if (table === 'staff_profiles') {
+              if (col === 'auth_user_id') {
+                for (const p of mockDbStaffProfiles.values()) {
+                  if (p.auth_user_id === val) return { data: p, error: null };
+                }
+                return { data: null, error: { message: 'Not found' } };
+              }
+              const row = mockDbStaffProfiles.get(val);
+              return row ? { data: row, error: null } : { data: null, error: { message: 'Not found' } };
+            }
             if (table === 'patient_visits') {
               const row = mockDbVisits.get(val);
               return row ? { data: row, error: null } : { data: null, error: { message: 'Not found' } };
@@ -344,6 +443,7 @@ const createMockSupabase = () => ({
             limit: (_n: number) => ({
               then: (resolve: any) => resolve({ data: [], error: null }),
             }),
+            then: (resolve: any) => resolve({ data: [], error: null }),
           }),
           limit: (_n: number) => ({
             then: (resolve: any) => resolve({ data: [], error: null }),
@@ -367,7 +467,43 @@ const createMockSupabase = () => ({
       },
       order: (_col: string, _opts?: any) => ({
         limit: (_n: number) => ({
-          then: (resolve: any) => resolve({ data: [], error: null }),
+          then: (resolve: any) => {
+            if (table === 'staff_profiles') {
+              resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
+            } else {
+              resolve({ data: [], error: null });
+            }
+          },
+        }),
+        then: (resolve: any) => {
+          if (table === 'staff_profiles') {
+            resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
+          } else {
+            resolve({ data: [], error: null });
+          }
+        },
+      }),
+      then: (resolve: any) => {
+        if (table === 'staff_profiles') {
+          resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
+        } else {
+          resolve({ data: [], error: null });
+        }
+      },
+    }),
+    update: (updates: any) => ({
+      eq: (col: string, val: any) => ({
+        select: () => ({
+          single: async () => {
+            if (table === 'staff_profiles' && col === 'id') {
+              const existing = mockDbStaffProfiles.get(val);
+              if (!existing) return { data: null, error: { message: 'Staff profile not found' } };
+              const updated = { ...existing, ...updates, updated_at: new Date().toISOString() };
+              mockDbStaffProfiles.set(val, updated);
+              return { data: updated, error: null };
+            }
+            return { data: null, error: { message: 'Not found' } };
+          },
         }),
       }),
     }),
@@ -407,9 +543,13 @@ async function runTest(name: string, fn: () => void | Promise<void>) {
 }
 
 // Ensure superuser is active for setup (use setAuthenticatedStaff to bypass Supabase guard in tests)
-const adminProfile = { id: 'staff-admin-01', email: 'director@mkmongunolab.ng', full_name: 'Dr. M. K. Monguno (Director)', role: 'superuser' as const, is_active: true, can_enter_results: true, can_review_results: true, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-const deskProfile = { id: 'staff-desk-01', email: 'reception@mkmongunolab.org', full_name: 'Fatima Bukar (Front Desk / Cashier)', role: 'normal_user' as const, is_active: true, can_enter_results: false, can_review_results: false, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-const techProfile = { id: 'staff-tech-01', email: 'lab@mkmongunolab.org', full_name: 'Ibrahim Modu (Lab Technician)', role: 'normal_user' as const, is_active: true, can_enter_results: true, can_review_results: false, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+const adminProfile = { id: 'staff-admin-01', auth_user_id: 'staff-admin-01', email: 'director@mkmongunolab.ng', full_name: 'Dr. M. K. Monguno (Director)', role: 'superuser' as const, is_active: true, can_enter_results: true, can_review_results: true, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+const deskProfile = { id: 'staff-desk-01', auth_user_id: 'staff-desk-01', email: 'reception@mkmongunolab.org', full_name: 'Fatima Bukar (Front Desk / Cashier)', role: 'normal_user' as const, is_active: true, can_enter_results: false, can_review_results: false, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+const techProfile = { id: 'staff-tech-01', auth_user_id: 'staff-tech-01', email: 'lab@mkmongunolab.org', full_name: 'Ibrahim Modu (Lab Technician)', role: 'normal_user' as const, is_active: true, can_enter_results: true, can_review_results: false, phone: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+
+mockDbStaffProfiles.set(adminProfile.id, { ...adminProfile });
+mockDbStaffProfiles.set(deskProfile.id, { ...deskProfile });
+mockDbStaffProfiles.set(techProfile.id, { ...techProfile });
 store.setAuthenticatedStaff(adminProfile);
 
 // Test 1: Precision Financial Arithmetic
@@ -898,6 +1038,249 @@ await runTest('Audit Logs: Sensitive actions produce non-repudiable audit events
   assert.ok(actions.includes('SAVE_TEST_RESULT'), 'SAVE_TEST_RESULT must be in audit logs');
   assert.ok(actions.includes('REVIEW_TEST_RESULT'), 'REVIEW_TEST_RESULT must be in audit logs');
   assert.ok(actions.includes('AMEND_TEST_RESULT'), 'AMEND_TEST_RESULT must be in audit logs');
+});
+
+// Test 18: Password Recovery Flow
+await runTest('Password Recovery: resetPasswordForEmail dispatches recovery request with appropriate redirect', async () => {
+  mockLastPasswordResetEmail = null;
+  mockLastPasswordResetRedirect = null;
+
+  const result = await resetPasswordForEmail('pharmacist@mkmongunolab.org', 'https://mk-monguno-lab.onrender.com');
+  assert.equal(result.error, null, 'resetPasswordForEmail must not return error for valid request');
+  assert.equal(mockLastPasswordResetEmail, 'pharmacist@mkmongunolab.org', 'Dispatched recovery must target the requested email');
+  assert.equal(mockLastPasswordResetRedirect, 'https://mk-monguno-lab.onrender.com', 'Redirect URL must match deployed origin');
+});
+
+// Test 19: Password Update Flow
+await runTest('Password Recovery: updateUserPassword updates credentials and validates length', async () => {
+  mockLastUpdatedPassword = null;
+
+  // Short password check
+  const shortResult = await updateUserPassword('short');
+  assert.ok(shortResult.error !== null, 'Password under 8 characters must return an error');
+
+  // Valid password update
+  const validResult = await updateUserPassword('StrongLabPass2026!');
+  assert.equal(validResult.error, null, 'Valid password must succeed');
+  assert.equal(mockLastUpdatedPassword, 'StrongLabPass2026!', 'Mock password state must be updated');
+});
+
+// Test 20: Authentication Hardening & No Mock Staff Leakage
+await runTest('Authentication Hardening: Unauthenticated state does not expose mock staff in Supabase mode', () => {
+  // Clearing authenticated staff
+  store.setAuthenticatedStaff(null);
+  assert.equal(store.getCurrentStaff(), null, 'Current staff must be null when unauthenticated');
+
+  // Restore authenticated superuser for test continuity
+  store.setAuthenticatedStaff(adminProfile);
+  assert.equal(store.getCurrentStaff()?.role, 'superuser', 'Authenticated superuser must be restored');
+});
+
+// ================================================================
+//  PHASE 2 TESTS — SECURE PRODUCTION STAFF PROVISIONING
+// ================================================================
+
+// Test 21: Unauthenticated request rejected
+await runTest('Staff Provisioning: Unauthenticated caller is rejected with 401', async () => {
+  const originalSession = mockAuthSession;
+  mockAuthSession = null; // No caller JWT
+  try {
+    const res = await adminCreateStaff({
+      email: 'newuser@mkmongunolab.ng',
+      full_name: 'Test Staff',
+      role: 'normal_user',
+      can_enter_results: true,
+      can_review_results: false,
+    });
+    assert.ok(res.error, 'Unauthenticated call must return error');
+    assert.match(res.error.message, /No authenticated Supabase session|Authentication required/i);
+  } finally {
+    mockAuthSession = originalSession;
+  }
+});
+
+// Test 22: Non-superuser caller rejected
+await runTest('Staff Provisioning: Normal staff caller is rejected with 403 Forbidden', async () => {
+  const originalSession = mockAuthSession;
+  mockAuthSession = { user: { id: deskProfile.id, email: deskProfile.email } }; // Receptionist caller
+  try {
+    const res = await adminCreateStaff({
+      email: 'newstaff@mkmongunolab.ng',
+      full_name: 'Unauthorized Created Staff',
+      role: 'normal_user',
+      can_enter_results: false,
+      can_review_results: false,
+    });
+    assert.ok(res.error, 'Normal user caller must return error');
+    assert.match(res.error.message, /Forbidden.*not an active superuser/i);
+  } finally {
+    mockAuthSession = originalSession;
+  }
+});
+
+// Test 23: Inactive superuser caller rejected
+await runTest('Staff Provisioning: Inactive superuser caller is rejected with 403 Forbidden', async () => {
+  const originalSession = mockAuthSession;
+  const inactiveAdminId = 'inactive-admin-99';
+  mockDbStaffProfiles.set(inactiveAdminId, {
+    id: inactiveAdminId,
+    auth_user_id: inactiveAdminId,
+    email: 'inactive@mkmongunolab.ng',
+    role: 'superuser',
+    is_active: false, // Inactive!
+  });
+  mockAuthSession = { user: { id: inactiveAdminId, email: 'inactive@mkmongunolab.ng' } };
+
+  try {
+    const res = await adminCreateStaff({
+      email: 'newstaff2@mkmongunolab.ng',
+      full_name: 'Target Staff',
+      role: 'normal_user',
+      can_enter_results: false,
+      can_review_results: false,
+    });
+    assert.ok(res.error, 'Inactive superuser must be forbidden from provisioning');
+    assert.match(res.error.message, /Forbidden.*not an active superuser/i);
+  } finally {
+    mockAuthSession = originalSession;
+  }
+});
+
+// Test 24: Duplicate email rejection
+await runTest('Staff Provisioning: Duplicate email is rejected with 409 Conflict', async () => {
+  const res = await adminCreateStaff({
+    email: deskProfile.email, // Already exists!
+    full_name: 'Another Receptionist',
+    role: 'normal_user',
+    can_enter_results: false,
+    can_review_results: false,
+  });
+  assert.ok(res.error, 'Duplicate email must be rejected');
+  assert.match(res.error.message, /already exists/i);
+});
+
+// Test 25: Invalid role rejection
+await runTest('Staff Provisioning: Invalid roles and malformed names are rejected with 400', async () => {
+  // Invalid role
+  const badRoleRes = await adminCreateStaff({
+    email: 'badrole@mkmongunolab.ng',
+    full_name: 'Bad Role User',
+    role: 'hacker' as any,
+    can_enter_results: false,
+    can_review_results: false,
+  });
+  assert.ok(badRoleRes.error, 'Invalid role must be rejected');
+  assert.match(badRoleRes.error.message, /Invalid role/i);
+
+  // Short name
+  const badNameRes = await adminCreateStaff({
+    email: 'badname@mkmongunolab.ng',
+    full_name: 'X',
+    role: 'normal_user',
+    can_enter_results: false,
+    can_review_results: false,
+  });
+  assert.ok(badNameRes.error, 'Short name must be rejected');
+  assert.match(badNameRes.error.message, /Full name must be at least 2 characters/i);
+});
+
+// Test 26: Successful provisioning links Auth user to staff_profiles
+let newlyCreatedStaff: any = null;
+await runTest('Staff Provisioning: Successful creation links Auth user to profile and generates credentials', async () => {
+  const newStaffEmail = 'mls.ibrahim@mkmongunolab.ng';
+  const res = await adminCreateStaff({
+    email: newStaffEmail,
+    full_name: 'Ibrahim Bukar MLS',
+    role: 'normal_user',
+    phone: '08055667788',
+    can_enter_results: true,
+    can_review_results: false,
+  });
+
+  assert.equal(res.error, null, 'Valid staff provisioning must succeed without error');
+  assert.ok(res.data, 'Response must contain provisioning data');
+  assert.ok(res.data.auth_user_id, 'Auth user id must be returned');
+  assert.ok(res.data.temporary_password, 'Temporary password must be generated');
+  assert.equal(res.data.staff.email, newStaffEmail);
+  assert.equal(res.data.staff.role, 'normal_user');
+  assert.equal(res.data.staff.can_enter_results, true);
+  assert.equal(res.data.staff.is_active, true);
+  assert.equal(res.data.staff.auth_user_id, res.data.auth_user_id, 'staff_profile.auth_user_id must match Auth user UUID');
+
+  newlyCreatedStaff = res.data.staff;
+});
+
+// Test 27: Administrator session remains intact
+await runTest('Staff Provisioning: Administrator session remains intact throughout staff provisioning', () => {
+  assert.equal(mockAuthSession?.user?.id, 'staff-admin-01', 'Auth session user ID must still be admin');
+  assert.equal(mockAuthSession?.user?.email, 'director@mkmongunolab.ng', 'Auth session email must still be director');
+  assert.equal(store.getCurrentStaff()?.role, 'superuser', 'Store current staff must remain superuser');
+});
+
+// Test 28: Partial failure compensating cleanup
+await runTest('Staff Provisioning: Profile creation failure initiates compensating Auth cleanup', async () => {
+  mockEdgeFunctionFailure = 'db_insert_error';
+
+  const res = await adminCreateStaff({
+    email: 'failed.profile@mkmongunolab.ng',
+    full_name: 'Failed Profile User',
+    role: 'normal_user',
+    can_enter_results: false,
+    can_review_results: false,
+  });
+
+  assert.ok(res.error !== null, 'Partial failure must return an error');
+  assert.match(res.error.message, /Compensating cleanup/i, 'Compensating cleanup message must be returned');
+
+  // Verify that orphaned account was not left in staff_profiles
+  const existing = Array.from(mockDbStaffProfiles.values()).find((p) => p.email === 'failed.profile@mkmongunolab.ng');
+  assert.equal(existing, undefined, 'No orphaned staff profile must exist');
+
+  mockEdgeFunctionFailure = null;
+});
+
+// Test 29: localStorage staff creation blocked in Supabase mode
+await runTest('Staff Provisioning: Direct localStorage creation is blocked when Supabase is active', () => {
+  assert.throws(
+    () => {
+      store.createStaffMember({
+        full_name: 'Unauthorized Local User',
+        email: 'localonly@mkmongunolab.ng',
+        role: 'normal_user',
+        can_enter_results: false,
+        can_review_results: false,
+      });
+    },
+    /Direct local staff creation is prohibited in Supabase mode/i,
+    'createStaffMember must throw to prevent silent fallback to local browser state'
+  );
+});
+
+// Test 30: Database-backed staff directory query, update, and deactivation
+await runTest('Staff Management: Database-backed list, update, and deactivation work authoritatively', async () => {
+  // 1. Authoritative list
+  const listRes = await listStaffProfiles();
+  assert.equal(listRes.error, null);
+  assert.ok(listRes.data && listRes.data.length >= 4, 'List must return all staff profiles including newly created staff');
+  const found = listRes.data.find((s) => s.id === newlyCreatedStaff.id);
+  assert.ok(found, 'Newly created staff must appear in list');
+
+  // 2. Authoritative update
+  const updateRes = await updateStaffProfile(newlyCreatedStaff.id, {
+    can_review_results: true,
+    phone: '08099990000',
+  });
+  assert.equal(updateRes.error, null);
+  assert.equal(updateRes.data?.can_review_results, true);
+  assert.equal(updateRes.data?.phone, '08099990000');
+
+  // 3. Authoritative deactivation
+  const deactRes = await deactivateStaffProfile(newlyCreatedStaff.id);
+  assert.equal(deactRes.error, null);
+  assert.equal(deactRes.data?.is_active, false);
+
+  const reloaded = mockDbStaffProfiles.get(newlyCreatedStaff.id);
+  assert.equal(reloaded.is_active, false, 'Profile must be deactivated in database');
 });
 
 console.log('\n================================================================');

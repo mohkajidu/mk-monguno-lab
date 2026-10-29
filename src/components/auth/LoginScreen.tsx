@@ -1,6 +1,22 @@
 import React, { useState } from 'react';
-import { FlaskConical, Lock, Mail, AlertTriangle, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
-import { signIn, getStaffProfileForCurrentUser, signOut } from '../../lib/dataAccess';
+import {
+  FlaskConical,
+  Lock,
+  Mail,
+  AlertTriangle,
+  ShieldCheck,
+  ArrowRight,
+  Loader2,
+  CheckCircle,
+  KeyRound,
+  X,
+} from 'lucide-react';
+import {
+  signIn,
+  getStaffProfileForCurrentUser,
+  signOut,
+  resetPasswordForEmail,
+} from '../../lib/dataAccess';
 import { store } from '../../lib/store';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import type { StaffProfile } from '../../types';
@@ -14,6 +30,52 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Password Recovery State
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
+  const handleRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryError(null);
+    setRecoveryMessage(null);
+
+    if (!recoveryEmail.trim()) {
+      setRecoveryError('Please enter your laboratory email address.');
+      return;
+    }
+
+    setIsRecovering(true);
+
+    try {
+      if (!isSupabaseConfigured) {
+        setRecoveryMessage(
+          'In local development mode without Supabase, password recovery is simulated. In production, instructions are dispatched via email.'
+        );
+        return;
+      }
+
+      const { error } = await resetPasswordForEmail(recoveryEmail.trim());
+      if (error) {
+        if (error.message.toLowerCase().includes('rate') || error.message.toLowerCase().includes('limit')) {
+          throw new Error('Too many recovery requests. Please wait a minute before requesting another link.');
+        }
+        throw new Error(error.message);
+      }
+
+      // Neutral confirmation message that does not disclose account existence
+      setRecoveryMessage(
+        'If an active laboratory staff profile exists for this email address, password recovery instructions have been sent. Please check your inbox and spam folder.'
+      );
+    } catch (err: any) {
+      setRecoveryError(err.message || 'Failed to request password recovery. Please check your connection.');
+    } finally {
+      setIsRecovering(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,6 +333,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 }}
               />
             </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.45rem' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecoveryEmail(email.trim());
+                  setRecoveryMessage(null);
+                  setRecoveryError(null);
+                  setShowRecoveryModal(true);
+                }}
+                id="auth-forgot-password-link"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: 'var(--cyan-accent)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                Forgot Password?
+              </button>
+            </div>
           </div>
 
           <button
@@ -304,6 +390,137 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
             )}
           </button>
         </form>
+
+        {/* Password Recovery Modal */}
+        {showRecoveryModal && (
+          <div className="modal-overlay" style={{ zIndex: 70 }}>
+            <div className="modal-content" style={{ maxWidth: '420px' }}>
+              <div className="modal-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <KeyRound size={18} style={{ color: 'var(--cyan-accent)' }} />
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>Password Recovery</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryModal(false)}
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '0.35rem' }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              {recoveryMessage ? (
+                <div className="modal-body" style={{ textAlign: 'center', padding: '1.5rem 1rem' }}>
+                  <CheckCircle
+                    size={42}
+                    style={{ color: 'var(--emerald-accent)', margin: '0 auto 0.85rem' }}
+                  />
+                  <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                    Recovery Instructions Dispatched
+                  </h4>
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    {recoveryMessage}
+                  </p>
+                  <div style={{ marginTop: '1.5rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowRecoveryModal(false)}
+                      className="btn btn-primary"
+                      style={{ width: '100%' }}
+                    >
+                      Return to Sign In
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleRecoverySubmit}>
+                  <div className="modal-body">
+                    {recoveryError && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '0.6rem',
+                          padding: '0.75rem',
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '0.8rem',
+                          color: 'var(--crimson-accent)',
+                          marginBottom: '1rem',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                        <div>{recoveryError}</div>
+                      </div>
+                    )}
+
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '1rem', lineHeight: 1.4 }}>
+                      Enter your laboratory staff email address below. We will send you instructions to reset your password.
+                    </p>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="recovery-email-input">
+                        Staff Email Address
+                      </label>
+                      <div style={{ position: 'relative' }}>
+                        <Mail
+                          size={16}
+                          style={{
+                            position: 'absolute',
+                            left: '0.85rem',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            color: 'var(--text-muted)',
+                          }}
+                        />
+                        <input
+                          id="recovery-email-input"
+                          type="email"
+                          autoComplete="email"
+                          required
+                          value={recoveryEmail}
+                          onChange={(e) => setRecoveryEmail(e.target.value)}
+                          placeholder="staff@mkmongunolab.org"
+                          className="form-input"
+                          style={{ paddingLeft: '2.5rem' }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="modal-footer">
+                    <button
+                      type="button"
+                      onClick={() => setShowRecoveryModal(false)}
+                      disabled={isRecovering}
+                      className="btn btn-secondary"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isRecovering}
+                      className="btn btn-primary"
+                      id="recovery-submit-btn"
+                    >
+                      {isRecovering ? (
+                        <>
+                          <Loader2 size={16} className="spin" />
+                          <span>Sending Link...</span>
+                        </>
+                      ) : (
+                        <span>Send Recovery Link</span>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
 
         <div
           style={{

@@ -28,7 +28,7 @@ import {
   amendReleasedResult as rpcAmendReleasedResult,
   isReady as isSupabaseReady,
 } from './dataAccess.ts';
-import { supabase } from './supabase.ts';
+import { supabase, isSupabaseConfigured } from './supabase.ts';
 import { sumMoney, calculateCashDiscrepancy, getBusinessDate } from './calculations.ts';
 
 // Local storage keys
@@ -134,9 +134,13 @@ class Store {
 
   private loadFromStorage() {
     try {
-      this.staff = this.getItem(STORAGE_KEYS.STAFF, defaultStaff);
+      this.staff = this.getItem(STORAGE_KEYS.STAFF, isSupabaseConfigured ? [] : defaultStaff);
       this.settings = this.getItem(STORAGE_KEYS.SETTINGS, defaultSettings);
-      this.currentStaff = this.getItem(STORAGE_KEYS.CURRENT_USER, this.staff[0] || null);
+      // In Supabase mode, authenticated identity is authoritative and must be verified by Supabase Auth.
+      // Never default to a mock superuser in production.
+      this.currentStaff = isSupabaseConfigured
+        ? null
+        : this.getItem(STORAGE_KEYS.CURRENT_USER, this.staff[0] || null);
       this.patients = this.getItem(STORAGE_KEYS.PATIENTS, []);
       this.visits = this.getItem(STORAGE_KEYS.VISITS, []);
       this.tests = this.getItem(STORAGE_KEYS.TESTS, []);
@@ -261,7 +265,18 @@ class Store {
     return [...this.staff];
   }
 
+  public setStaffMembers(staff: StaffProfile[]) {
+    this.staff = staff;
+    this.setItem(STORAGE_KEYS.STAFF, this.staff);
+    this.notify();
+  }
+
   public createStaffMember(data: Omit<StaffProfile, 'id' | 'created_at' | 'updated_at'>): StaffProfile {
+    if (isSupabaseReady()) {
+      throw new Error(
+        'Direct local staff creation is prohibited in Supabase mode. Use the secure Edge Function (adminCreateStaff) to provision accounts.'
+      );
+    }
     if (this.currentStaff?.role !== 'superuser') {
       throw new Error('Unauthorized: Only a superuser can create staff accounts.');
     }

@@ -65,6 +65,36 @@ export async function getCurrentUser(): Promise<RpcResult<User>> {
   return { data: data.user ?? null, error: null };
 }
 
+export async function resetPasswordForEmail(
+  email: string,
+  redirectTo?: string
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  const defaultRedirect =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://mk-monguno-lab.onrender.com';
+  const targetRedirect = redirectTo || defaultRedirect;
+
+  const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: targetRedirect,
+  });
+
+  if (error) {
+    return { data: null, error: new Error(error.message) };
+  }
+  return { data: null, error: null };
+}
+
+export async function updateUserPassword(newPassword: string): Promise<RpcResult<User>> {
+  const client = getClient();
+  const { data, error } = await client.auth.updateUser({ password: newPassword });
+  if (error) {
+    return { data: null, error: new Error(error.message) };
+  }
+  return { data: data.user, error: null };
+}
+
 /**
  * Fetch the active staff profile mapped to the authenticated Supabase user (auth.uid()).
  * Relies on public.staff_profiles.auth_user_id = auth.uid().
@@ -90,6 +120,140 @@ export async function getStaffProfileForCurrentUser(): Promise<RpcResult<StaffPr
     };
   }
   return { data: data as StaffProfile, error: null };
+}
+
+// ---------- Staff Provisioning & Management (Superuser) ----------
+
+export interface AdminCreateStaffParams {
+  email: string;
+  full_name: string;
+  role: 'superuser' | 'normal_user';
+  phone?: string;
+  can_enter_results?: boolean;
+  can_review_results?: boolean;
+  temporary_password?: string;
+}
+
+export interface AdminCreateStaffResult {
+  success: boolean;
+  message: string;
+  profile: StaffProfile;
+  credentials?: {
+    email: string;
+    temporary_password?: string;
+    auto_generated?: boolean;
+  };
+}
+
+/**
+ * Invoke the secure admin-create-staff Edge Function to provision an Auth user and staff profile.
+ * Requires active superuser session.
+ */
+export async function adminCreateStaff(
+  params: AdminCreateStaffParams
+): Promise<RpcResult<AdminCreateStaffResult>> {
+  try {
+    const client = getClient();
+    await assertAuthenticated();
+
+    const { data, error } = await client.functions.invoke('admin-create-staff', {
+      body: params,
+    });
+
+    if (error) {
+      return { data: null, error: new Error(error.message || 'Staff provisioning failed.') };
+    }
+
+    if (data && data.error) {
+      return { data: null, error: new Error(data.error) };
+    }
+
+    return { data: data as AdminCreateStaffResult, error: null };
+  } catch (err: any) {
+    return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+  }
+}
+
+/**
+ * Retrieve the authoritative list of staff profiles from the PostgreSQL database.
+ */
+export async function listStaffProfiles(): Promise<RpcResult<StaffProfile[]>> {
+  try {
+    const client = getClient();
+    await assertAuthenticated();
+
+    const { data, error } = await client
+      .from('staff_profiles')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      return { data: null, error: new Error('Failed to retrieve staff profiles: ' + error.message) };
+    }
+
+    return { data: (data || []) as StaffProfile[], error: null };
+  } catch (err: any) {
+    return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+  }
+}
+
+/**
+ * Authoritatively update an existing staff profile record in the database.
+ */
+export async function updateStaffProfile(
+  id: string,
+  updates: Partial<StaffProfile>
+): Promise<RpcResult<StaffProfile>> {
+  try {
+    const client = getClient();
+    await assertAuthenticated();
+
+    const { data, error } = await client
+      .from('staff_profiles')
+      .update({
+        ...updates,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error: new Error('Failed to update staff profile: ' + error.message) };
+    }
+
+    return { data: data as StaffProfile, error: null };
+  } catch (err: any) {
+    return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+  }
+}
+
+/**
+ * Authoritatively deactivate a staff profile record in the database.
+ */
+export async function deactivateStaffProfile(id: string): Promise<RpcResult<StaffProfile>> {
+  try {
+    const client = getClient();
+    await assertAuthenticated();
+
+    const { data, error } = await client
+      .from('staff_profiles')
+      .update({
+        is_active: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error: new Error('Failed to deactivate staff profile: ' + error.message) };
+    }
+
+    return { data: data as StaffProfile, error: null };
+  } catch (err: any) {
+    return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+  }
 }
 
 // ---------- RPC Wrappers ----------

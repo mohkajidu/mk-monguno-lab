@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Loader2 } from 'lucide-react';
 import './styles/index.css';
 
 import { store } from './lib/store';
@@ -9,6 +10,7 @@ import type { StaffProfile, LabSettings, PatientVisit, Patient } from './types';
 // Layout & Auth
 import { Header } from './components/layout/Header';
 import { LoginScreen } from './components/auth/LoginScreen';
+import { PasswordUpdateModal } from './components/auth/PasswordUpdateModal';
 
 // Modals
 import { NormalStaffClosingModal } from './components/closing/NormalStaffClosingModal';
@@ -62,7 +64,11 @@ const ALL_TABS: NavTab[] = [
 
 // --- App Root ---
 function App() {
-  const [currentStaff, setCurrentStaff] = useState<StaffProfile | null>(store.getCurrentStaff());
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(isSupabaseConfigured);
+  const [isPasswordRecoveryActive, setIsPasswordRecoveryActive] = useState<boolean>(false);
+  const [currentStaff, setCurrentStaff] = useState<StaffProfile | null>(
+    isSupabaseConfigured ? null : store.getCurrentStaff()
+  );
   const [settings, setSettings] = useState<LabSettings>(store.getSettings());
   const [activeTab, setActiveTab] = useState<TabId>('patients');
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
@@ -82,47 +88,94 @@ function App() {
     return unsub;
   }, []);
 
-  // Supabase Auth session synchronization
+  // Supabase Auth session synchronization & authoritative profile verification
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured || !supabase) {
+      setIsAuthChecking(false);
+      return;
+    }
 
-    // Check initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) {
-        store.setAuthenticatedStaff(null);
-        setCurrentStaff(null);
-      } else {
-        getStaffProfileForCurrentUser().then(({ data: profile }) => {
-          if (profile && profile.is_active) {
+    let isMounted = true;
+
+    // 1. Initial session check: Wait for getSession to resolve before showing UI
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session }, error: sessionError }) => {
+        if (!isMounted) return;
+
+        if (sessionError || !session) {
+          store.setAuthenticatedStaff(null);
+          setCurrentStaff(null);
+          setIsAuthChecking(false);
+          return;
+        }
+
+        try {
+          const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
+          if (!isMounted) return;
+
+          if (profile && profile.is_active && !profileError) {
             store.setAuthenticatedStaff(profile);
             setCurrentStaff(profile);
           } else {
+            // Fail closed: Auth user exists in Supabase Auth, but has no active lab staff record
+            await signOut();
             store.setAuthenticatedStaff(null);
             setCurrentStaff(null);
           }
-        });
-      }
-    });
+        } catch {
+          if (isMounted) {
+            store.setAuthenticatedStaff(null);
+            setCurrentStaff(null);
+          }
+        } finally {
+          if (isMounted) {
+            setIsAuthChecking(false);
+          }
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          store.setAuthenticatedStaff(null);
+          setCurrentStaff(null);
+          setIsAuthChecking(false);
+        }
+      });
 
+    // 2. Subscribe to Supabase Auth state changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!isMounted) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecoveryActive(true);
+        setIsAuthChecking(false);
+        return;
+      }
+
       if (event === 'SIGNED_OUT' || !session) {
         store.setAuthenticatedStaff(null);
         setCurrentStaff(null);
+        setIsPasswordRecoveryActive(false);
+        setIsAuthChecking(false);
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-        const { data: profile } = await getStaffProfileForCurrentUser();
-        if (profile && profile.is_active) {
+        const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
+        if (!isMounted) return;
+
+        if (profile && profile.is_active && !profileError) {
           store.setAuthenticatedStaff(profile);
           setCurrentStaff(profile);
         } else {
           store.setAuthenticatedStaff(null);
           setCurrentStaff(null);
         }
+        setIsAuthChecking(false);
       }
     });
 
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
     };
   }, []);
@@ -231,8 +284,86 @@ function App() {
     }
   };
 
-  // If Supabase is configured and no staff is authenticated, show LoginScreen
-  if (isSupabaseConfigured && !currentStaff) {
+  // While verifying Supabase Auth session, display diagnostic loading screen (never flash mock data)
+  if (isAuthChecking) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--bg-primary)',
+          color: 'var(--text-primary)',
+          gap: '1rem',
+          padding: '1.5rem',
+          textAlign: 'center',
+        }}
+      >
+        <div
+          style={{
+            width: '56px',
+            height: '56px',
+            borderRadius: '50%',
+            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(6, 182, 212, 0.2))',
+            border: '1px solid rgba(16, 185, 129, 0.4)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--emerald-accent)',
+            marginBottom: '0.5rem',
+          }}
+        >
+          <Loader2 size={28} className="spin" />
+        </div>
+        <div style={{ fontSize: '1.1rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
+          MK MONGUNO DIAGNOSTIC LABORATORY
+        </div>
+        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', maxWidth: '340px', lineHeight: 1.4 }}>
+          Verifying cryptographic authentication session with laboratory database...
+        </div>
+      </div>
+    );
+  }
+
+  // If password recovery link was clicked, show password update modal
+  if (isPasswordRecoveryActive) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--bg-primary)',
+          padding: '1.5rem',
+        }}
+      >
+        <PasswordUpdateModal
+          isOpen={true}
+          onSuccess={async () => {
+            setIsPasswordRecoveryActive(false);
+            const { data: profile } = await getStaffProfileForCurrentUser();
+            if (profile && profile.is_active) {
+              store.setAuthenticatedStaff(profile);
+              setCurrentStaff(profile);
+            } else {
+              store.setAuthenticatedStaff(null);
+              setCurrentStaff(null);
+            }
+          }}
+          onCancel={async () => {
+            setIsPasswordRecoveryActive(false);
+            await handleSignOut();
+          }}
+        />
+      </div>
+    );
+  }
+
+  // If no staff is authenticated, show LoginScreen
+  if (!currentStaff) {
     return (
       <LoginScreen
         onLoginSuccess={(staff) => {
