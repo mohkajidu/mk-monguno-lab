@@ -11,6 +11,173 @@ import {
 import { store } from '../../lib/store';
 import type { StaffProfile, StaffRole } from '../../types';
 
+interface StaffFormProps {
+  onSubmit: (e: React.FormEvent) => void;
+  submitLabel: string;
+  isEdit?: boolean;
+  formError: string | null;
+  email: string;
+  setEmail: (val: string) => void;
+  fullName: string;
+  setFullName: (val: string) => void;
+  phone: string;
+  setPhone: (val: string) => void;
+  role: StaffRole;
+  setRole: (val: StaffRole) => void;
+  canEnterResults: boolean;
+  setCanEnterResults: (val: boolean) => void;
+  canReviewResults: boolean;
+  setCanReviewResults: (val: boolean) => void;
+  onCancel: () => void;
+}
+
+const StaffForm: React.FC<StaffFormProps> = ({
+  onSubmit,
+  submitLabel,
+  isEdit = false,
+  formError,
+  email,
+  setEmail,
+  fullName,
+  setFullName,
+  phone,
+  setPhone,
+  role,
+  setRole,
+  canEnterResults,
+  setCanEnterResults,
+  canReviewResults,
+  setCanReviewResults,
+  onCancel,
+}) => (
+  <form onSubmit={onSubmit}>
+    <div className="modal-body">
+      {formError && (
+        <div
+          style={{
+            padding: '0.65rem',
+            background: 'var(--rose-subtle)',
+            color: 'var(--rose-danger)',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: '0.85rem',
+            marginBottom: '1rem',
+          }}
+        >
+          {formError}
+        </div>
+      )}
+
+      {!isEdit && (
+        <div className="form-group">
+          <label className="form-label">Email Address *</label>
+          <input
+            type="email"
+            required
+            autoFocus
+            placeholder="e.g. staffmember@lab.org"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="form-input"
+          />
+        </div>
+      )}
+
+      <div className="form-group">
+        <label className="form-label">Full Name *</label>
+        <input
+          type="text"
+          required
+          placeholder="e.g. Aisha Mohammed Bukar"
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
+          className="form-input"
+        />
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+        <div className="form-group">
+          <label className="form-label">System Role *</label>
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as StaffRole)}
+            className="form-select"
+          >
+            <option value="normal_user">Normal Staff (Cashier / Tech)</option>
+            <option value="superuser">Superuser (Laboratory Director)</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label">Contact Phone</label>
+          <input
+            type="tel"
+            placeholder="+234 803 000 0000"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            className="form-input"
+          />
+        </div>
+      </div>
+
+      <div
+        style={{
+          borderTop: '1px solid var(--border-light)',
+          paddingTop: '1rem',
+          marginTop: '0.5rem',
+        }}
+      >
+        <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>
+          Clinical Laboratory Permissions
+        </div>
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.85rem',
+            marginBottom: '0.65rem',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={canEnterResults}
+            onChange={(e) => setCanEnterResults(e.target.checked)}
+          />
+          <span>Can Enter Specimen Results (Lab Technician / Analyst)</span>
+        </label>
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.85rem',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={canReviewResults}
+            onChange={(e) => setCanReviewResults(e.target.checked)}
+          />
+          <span>Can Review & Release Results (Medical Laboratory Scientist)</span>
+        </label>
+      </div>
+    </div>
+    <div className="modal-footer">
+      <button
+        type="button"
+        onClick={onCancel}
+        className="btn btn-secondary"
+      >
+        Cancel
+      </button>
+      <button type="submit" className="btn btn-primary">
+        {submitLabel}
+      </button>
+    </div>
+  </form>
+);
+
 export const StaffManager: React.FC = () => {
   const currentStaff = store.getCurrentStaff();
   const [staffList, setStaffList] = useState<StaffProfile[]>(store.getStaffMembers());
@@ -102,131 +269,6 @@ export const StaffManager: React.FC = () => {
       alert(err instanceof Error ? err.message : 'Action failed.');
     }
   };
-
-  const StaffForm = ({
-    onSubmit,
-    submitLabel,
-    isEdit = false,
-  }: {
-    onSubmit: (e: React.FormEvent) => void;
-    submitLabel: string;
-    isEdit?: boolean;
-  }) => (
-    <form onSubmit={onSubmit}>
-      <div className="modal-body">
-        {formError && (
-          <div
-            style={{
-              padding: '0.65rem',
-              background: 'var(--rose-subtle)',
-              color: 'var(--rose-danger)',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '0.85rem',
-              marginBottom: '1rem',
-            }}
-          >
-            {formError}
-          </div>
-        )}
-
-        {!isEdit && (
-          <div className="form-group">
-            <label className="form-label">Email Address *</label>
-            <input
-              type="email"
-              required
-              autoFocus
-              placeholder="e.g. staffmember@lab.org"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="form-input"
-            />
-          </div>
-        )}
-
-        <div className="form-group">
-          <label className="form-label">Full Name *</label>
-          <input
-            type="text"
-            required
-            placeholder="e.g. Aisha Mohammed Bukar"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            className="form-input"
-          />
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-          <div className="form-group">
-            <label className="form-label">Role Assignment *</label>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as StaffRole)}
-              className="form-select"
-            >
-              <option value="normal_user">Normal Staff User</option>
-              <option value="superuser">Superuser / Administrator</option>
-            </select>
-          </div>
-          <div className="form-group">
-            <label className="form-label">Phone Number</label>
-            <input
-              type="tel"
-              placeholder="+234 803 000 0000"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="form-input"
-            />
-          </div>
-        </div>
-
-        <div style={{ background: 'var(--bg-input)', padding: '1rem', borderRadius: 'var(--radius-md)' }}>
-          <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.65rem', textTransform: 'uppercase' }}>
-            Laboratory Workflow Permissions
-          </div>
-          <label
-            style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', marginBottom: '0.5rem' }}
-          >
-            <input
-              type="checkbox"
-              checked={canEnterResults}
-              onChange={(e) => setCanEnterResults(e.target.checked)}
-              style={{ transform: 'scale(1.15)' }}
-            />
-            <span style={{ fontSize: '0.875rem' }}>
-              <strong>Can Enter Results</strong> — Record specimen analysis data for ordered tests
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={canReviewResults}
-              onChange={(e) => setCanReviewResults(e.target.checked)}
-              style={{ transform: 'scale(1.15)' }}
-            />
-            <span style={{ fontSize: '0.875rem' }}>
-              <strong>Can Review & Release Results</strong> — Approve, authorize, and release diagnostic reports
-            </span>
-          </label>
-        </div>
-      </div>
-      <div className="modal-footer">
-        <button
-          type="button"
-          onClick={() => {
-            setIsAddOpen(false);
-            setEditStaff(null);
-          }}
-          className="btn btn-secondary"
-        >
-          Cancel
-        </button>
-        <button type="submit" className="btn btn-primary">
-          {submitLabel}
-        </button>
-      </div>
-    </form>
-  );
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1100px', margin: '0 auto' }}>
@@ -353,7 +395,24 @@ export const StaffManager: React.FC = () => {
                 <X size={15} />
               </button>
             </div>
-            <StaffForm onSubmit={handleCreateStaff} submitLabel="Create Account" />
+            <StaffForm
+              onSubmit={handleCreateStaff}
+              submitLabel="Create Account"
+              formError={formError}
+              email={email}
+              setEmail={setEmail}
+              fullName={fullName}
+              setFullName={setFullName}
+              phone={phone}
+              setPhone={setPhone}
+              role={role}
+              setRole={setRole}
+              canEnterResults={canEnterResults}
+              setCanEnterResults={setCanEnterResults}
+              canReviewResults={canReviewResults}
+              setCanReviewResults={setCanReviewResults}
+              onCancel={() => setIsAddOpen(false)}
+            />
           </div>
         </div>
       )}
@@ -370,7 +429,25 @@ export const StaffManager: React.FC = () => {
                 <X size={15} />
               </button>
             </div>
-            <StaffForm onSubmit={handleUpdateStaff} submitLabel="Save Changes" isEdit />
+            <StaffForm
+              onSubmit={handleUpdateStaff}
+              submitLabel="Save Changes"
+              isEdit
+              formError={formError}
+              email={email}
+              setEmail={setEmail}
+              fullName={fullName}
+              setFullName={setFullName}
+              phone={phone}
+              setPhone={setPhone}
+              role={role}
+              setRole={setRole}
+              canEnterResults={canEnterResults}
+              setCanEnterResults={setCanEnterResults}
+              canReviewResults={canReviewResults}
+              setCanReviewResults={setCanReviewResults}
+              onCancel={() => setEditStaff(null)}
+            />
           </div>
         </div>
       )}

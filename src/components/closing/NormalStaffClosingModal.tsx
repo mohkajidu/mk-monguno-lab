@@ -38,7 +38,7 @@ export const NormalStaffClosingModal: React.FC<NormalStaffClosingModalProps> = (
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -50,7 +50,7 @@ export const NormalStaffClosingModal: React.FC<NormalStaffClosingModalProps> = (
 
     try {
       setIsSubmitting(true);
-      const res = store.submitDailyClosing(amount);
+      const res = await store.submitDailyClosing(amount);
       setSubmittedClosing(res);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to submit daily cash closing.';

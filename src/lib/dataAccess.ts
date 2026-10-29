@@ -1,0 +1,354 @@
+// src/lib/dataAccess.ts
+
+/**
+ * Supabase Data Access Layer
+ * Provides typed wrappers for authentication and RPC calls defined in the
+ * database migrations. All functions perform runtime checks for configuration
+ * and authenticated session, and surface explicit errors for UI handling.
+ */
+
+import { supabase, isSupabaseConfigured } from './supabase.ts';
+import type { Session, User } from '@supabase/supabase-js';
+import type { Patient, StaffProfile } from '../types/index.ts';
+
+// ---------- Helper Types ----------
+interface RpcResult<T> {
+  data: T | null;
+  error: Error | null;
+}
+
+function getClient() {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase client is not configured. Check environment variables.');
+  }
+  return supabase;
+}
+
+async function assertAuthenticated(): Promise<Session> {
+  const client = getClient();
+  const { data, error } = await client.auth.getSession();
+  if (error) {
+    throw new Error('Failed to retrieve Supabase session: ' + error.message);
+  }
+  const session = data?.session;
+  if (!session) {
+    throw new Error('No authenticated Supabase session. Please sign in.');
+  }
+  return session;
+}
+
+// ---------- Auth Helpers ----------
+export async function signIn(email: string, password: string): Promise<RpcResult<User>> {
+  const client = getClient();
+  const { data, error } = await client.auth.signInWithPassword({ email, password });
+  if (error) {
+    return { data: null, error: new Error('Sign‑in failed: ' + error.message) };
+  }
+  return { data: data.user, error: null };
+}
+
+export async function signOut(): Promise<RpcResult<null>> {
+  const client = getClient();
+  const { error } = await client.auth.signOut();
+  if (error) {
+    return { data: null, error: new Error('Sign‑out failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
+export async function getCurrentUser(): Promise<RpcResult<User>> {
+  const client = getClient();
+  const { data, error } = await client.auth.getUser();
+  if (error) {
+    return { data: null, error: new Error('Unable to fetch current user: ' + error.message) };
+  }
+  return { data: data.user ?? null, error: null };
+}
+
+/**
+ * Fetch the active staff profile mapped to the authenticated Supabase user (auth.uid()).
+ * Relies on public.staff_profiles.auth_user_id = auth.uid().
+ */
+export async function getStaffProfileForCurrentUser(): Promise<RpcResult<StaffProfile>> {
+  const client = getClient();
+  const { data: { user }, error: userError } = await client.auth.getUser();
+  if (userError || !user) {
+    return { data: null, error: userError ? new Error(userError.message) : new Error('No active user session') };
+  }
+  const { data, error } = await client
+    .from('staff_profiles')
+    .select('*')
+    .eq('auth_user_id', user.id)
+    .eq('is_active', true)
+    .single();
+  if (error || !data) {
+    return {
+      data: null,
+      error: error
+        ? new Error('Failed to load staff profile: ' + error.message)
+        : new Error('No active staff profile linked to this authenticated account.'),
+    };
+  }
+  return { data: data as StaffProfile, error: null };
+}
+
+// ---------- RPC Wrappers ----------
+export interface RegisterPatientParams {
+  fullName: string;
+  gender?: string;
+  dateOfBirth?: string | null;
+  ageYears?: number | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  emergencyContact?: string | null;
+}
+
+/** Register a patient atomically via RPC */
+export async function registerPatient(params: RegisterPatientParams): Promise<RpcResult<Patient>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('register_patient', {
+    p_full_name: params.fullName,
+    p_gender: params.gender ?? 'Unknown',
+    p_date_of_birth: params.dateOfBirth ?? null,
+    p_age_years: params.ageYears ?? null,
+    p_phone: params.phone ?? null,
+    p_email: params.email ?? null,
+    p_address: params.address ?? null,
+    p_emergency_contact: params.emergencyContact ?? null,
+  });
+  if (error) {
+    return { data: null, error: new Error('Patient registration failed: ' + error.message) };
+  }
+  return { data: data as unknown as Patient, error: null };
+}
+
+/** Allocate the next patient number (text) */
+export async function allocateNextPatientNumber(): Promise<RpcResult<string>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('allocate_next_patient_number');
+  if (error) {
+    return { data: null, error: new Error('Failed to allocate patient number: ' + error.message) };
+  }
+  // Supabase returns the raw value; cast to string
+  return { data: data as unknown as string, error: null };
+}
+
+/** Create a visit with ordered tests */
+export async function createVisitWithOrders(
+  patientId: string,
+  testIds: string[],
+  notes: string | null,
+  nonce: string,
+): Promise<RpcResult<string>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('create_visit_with_orders', {
+    p_patient_id: patientId,
+    p_test_ids: testIds,
+    p_notes: notes,
+    p_nonce: nonce,
+  });
+  if (error) {
+    return { data: null, error: new Error('Visit creation failed: ' + error.message) };
+  }
+  return { data: data as unknown as string, error: null };
+}
+
+/**
+ * Record a payment via database RPC.
+ * SQL signature: record_lab_payment(p_visit_id uuid, p_amount numeric,
+ *   p_payment_method text, p_receipt_number text, p_business_date date, p_notes text)
+ * Returns: uuid (new payment id)
+ */
+export async function recordLabPayment(
+  visitId: string,
+  amount: number,
+  paymentMethod: 'Cash' | 'Transfer',
+  receiptNumber: string,
+  businessDate: string,   // ISO date string YYYY-MM-DD — required by SQL
+  notes?: string,
+): Promise<RpcResult<string>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('record_lab_payment', {
+    p_visit_id: visitId,
+    p_amount: amount,
+    p_payment_method: paymentMethod,
+    p_receipt_number: receiptNumber,
+    p_business_date: businessDate,
+    p_notes: notes ?? null,
+  });
+  if (error) {
+    return { data: null, error: new Error('Payment recording failed: ' + error.message) };
+  }
+  return { data: data as unknown as string, error: null };
+}
+
+export interface SplitPaymentResult {
+  cash_payment_id: string;
+  transfer_payment_id: string;
+  cash_receipt_number: string;
+  transfer_receipt_number: string;
+  total_amount: number;
+}
+
+/**
+ * Record a split payment (Cash + Transfer) atomically in a single database transaction.
+ * SQL signature: record_split_payment(p_visit_id uuid, p_cash_amount numeric,
+ *   p_transfer_amount numeric, p_cash_receipt_number text, p_transfer_receipt_number text,
+ *   p_business_date date, p_notes text, p_nonce text) RETURNS jsonb
+ */
+export async function recordSplitPayment(
+  visitId: string,
+  cashAmount: number,
+  transferAmount: number,
+  cashReceiptNumber: string,
+  transferReceiptNumber: string,
+  businessDate: string,
+  notes?: string,
+  nonce?: string,
+): Promise<RpcResult<SplitPaymentResult>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('record_split_payment', {
+    p_visit_id: visitId,
+    p_cash_amount: cashAmount,
+    p_transfer_amount: transferAmount,
+    p_cash_receipt_number: cashReceiptNumber,
+    p_transfer_receipt_number: transferReceiptNumber,
+    p_business_date: businessDate,
+    p_notes: notes ?? null,
+    p_nonce: nonce ?? null,
+  });
+  if (error) {
+    return { data: null, error: new Error('Split payment failed: ' + error.message) };
+  }
+  return { data: data as unknown as SplitPaymentResult, error: null };
+}
+
+/**
+ * Cancel a previously recorded payment (superuser only).
+ * SQL signature: cancel_lab_payment(p_payment_id uuid, p_reason text) RETURNS void
+ */
+export async function cancelLabPayment(
+  paymentId: string,
+  reason: string,
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { error } = await client.rpc('cancel_lab_payment', {
+    p_payment_id: paymentId,
+    p_reason: reason,
+  });
+  if (error) {
+    return { data: null, error: new Error('Payment cancellation failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
+/**
+ * Verify a transfer via the gateway RPC (superuser only).
+ * SQL signature: verify_transfer_gateway(p_payment_id uuid, p_status text,
+ *   p_bank_ref text, p_notes text) RETURNS void
+ */
+export async function verifyTransferGateway(
+  paymentId: string,
+  status: 'verified' | 'discrepancy',
+  bankReference: string,
+  notes: string,
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { error } = await client.rpc('verify_transfer_gateway', {
+    p_payment_id: paymentId,
+    p_status: status,
+    p_bank_ref: bankReference,
+    p_notes: notes,
+  });
+  if (error) {
+    return { data: null, error: new Error('Transfer verification failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
+/**
+ * Submit a daily closing.
+ * SQL signature: submit_daily_closing(p_staff_id uuid, p_physical_cash numeric,
+ *   p_business_date date) RETURNS uuid
+ */
+export async function submitDailyClosing(
+  staffId: string,
+  physicalCash: number,
+  businessDate: string, // ISO date YYYY-MM-DD — required by SQL
+): Promise<RpcResult<string>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('submit_daily_closing', {
+    p_staff_id: staffId,
+    p_physical_cash: physicalCash,
+    p_business_date: businessDate,
+  });
+  if (error) {
+    return { data: null, error: new Error('Daily closing failed: ' + error.message) }; 
+  }
+  return { data: data as unknown as string, error: null };
+}
+
+/**
+ * Apply a correction to a previously submitted closing (superuser only).
+ * SQL signature: apply_closing_correction(p_closing_id uuid, p_new_cash numeric,
+ *   p_reason text, p_authorized_by uuid) RETURNS void
+ *
+ * IMPORTANT: p_authorized_by must match auth.uid() of the calling superuser.
+ * The SQL function validates this to prevent spoofing.
+ */
+export async function applyClosingCorrection(
+  closingId: string,
+  newCash: number,
+  reason: string,
+  authorizedByStaffId: string, // must be the authenticated superuser's staff_profiles.id
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { error } = await client.rpc('apply_closing_correction', {
+    p_closing_id: closingId,
+    p_new_cash: newCash,
+    p_reason: reason,
+    p_authorized_by: authorizedByStaffId,
+  });
+  if (error) {
+    return { data: null, error: new Error('Closing correction failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
+/**
+ * Amend a released test result.
+ * SQL signature: amend_released_result(p_result_id uuid, p_new_value text,
+ *   p_reason text) RETURNS uuid (revision id)
+ */
+export async function amendReleasedResult(
+  resultId: string,
+  newResultValue: string,
+  amendmentReason: string,
+): Promise<RpcResult<string>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { data, error } = await client.rpc('amend_released_result', {
+    p_result_id: resultId,
+    p_new_value: newResultValue,
+    p_reason: amendmentReason,
+  });
+  if (error) {
+    return { data: null, error: new Error('Result amendment failed: ' + error.message) };
+  }
+  return { data: data as unknown as string, error: null };
+}
+
+// Export a simple status check for UI consumption
+export function isReady(): boolean {
+  return isSupabaseConfigured && !!supabase;
+}

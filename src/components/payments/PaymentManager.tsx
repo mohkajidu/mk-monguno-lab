@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { store } from '../../lib/store';
-import type { Payment, PatientVisit, PaymentMethod } from '../../types';
+import type { Payment, PatientVisit } from '../../types';
 import { formatCurrency } from '../../lib/calculations';
 
 interface PaymentManagerProps {
@@ -36,7 +36,9 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
     visitForPaymentModal || null
   );
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
+  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Transfer' | 'Split'>('Cash');
+  const [cashSplitAmount, setCashSplitAmount] = useState('');
+  const [transferSplitAmount, setTransferSplitAmount] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [recordError, setRecordError] = useState<string | null>(null);
 
@@ -55,6 +57,8 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
       setActiveVisitForPay(visitForPaymentModal);
       setPaymentAmount(String(visitForPaymentModal.balance_amount));
       setPaymentMethod('Cash');
+      setCashSplitAmount('');
+      setTransferSplitAmount('');
       setPaymentNotes('');
       setRecordError(null);
     }
@@ -69,10 +73,46 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
     return matchesSearch && matchesMethod;
   });
 
-  const handleExecutePayment = (e: React.FormEvent) => {
+  const handleExecutePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecordError(null);
     if (!activeVisitForPay) return;
+
+    if (paymentMethod === 'Split') {
+      const cashVal = parseFloat(cashSplitAmount);
+      const transVal = parseFloat(transferSplitAmount);
+      if (isNaN(cashVal) || cashVal <= 0) {
+        setRecordError('Cash portion must be greater than zero.');
+        return;
+      }
+      if (isNaN(transVal) || transVal <= 0) {
+        setRecordError('Transfer portion must be greater than zero.');
+        return;
+      }
+      const total = cashVal + transVal;
+      if (total > activeVisitForPay.balance_amount) {
+        setRecordError(
+          `Total split payment (₦${total.toLocaleString()}) cannot exceed outstanding balance (₦${activeVisitForPay.balance_amount.toLocaleString()}).`
+        );
+        return;
+      }
+
+      try {
+        const { cashPayment } = await store.recordSplitPayment(
+          activeVisitForPay.id,
+          cashVal,
+          transVal,
+          paymentNotes.trim() || undefined
+        );
+
+        setSelectedReceiptForPrint(cashPayment);
+        setActiveVisitForPay(null);
+        if (onClosePaymentModal) onClosePaymentModal();
+      } catch (err: unknown) {
+        setRecordError(err instanceof Error ? err.message : 'Failed to record split payment.');
+      }
+      return;
+    }
 
     const amount = parseFloat(paymentAmount);
     if (isNaN(amount) || amount <= 0) {
@@ -81,7 +121,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
     }
 
     try {
-      const payment = store.recordPayment(
+      const payment = await store.recordPayment(
         activeVisitForPay.id,
         amount,
         paymentMethod,
@@ -104,12 +144,12 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
     setVerifyStatus('verified');
   };
 
-  const handleCommitTransferVerification = (e: React.FormEvent) => {
+  const handleCommitTransferVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTransferForVerify) return;
 
     try {
-      store.verifyTransfer(
+      await store.verifyTransfer(
         selectedTransferForVerify.payment_id,
         verifyStatus,
         bankReference.trim() || undefined,
@@ -420,44 +460,123 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                 )}
 
                 <div className="form-group">
-                  <label className="form-label">Payment Amount ({settings.currency_symbol}) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    autoFocus
-                    placeholder="0.00"
-                    value={paymentAmount}
-                    onChange={(e) => setPaymentAmount(e.target.value)}
-                    className="form-input"
-                    style={{ fontSize: '1.25rem', fontWeight: 700 }}
-                  />
-                </div>
-
-                <div className="form-group">
                   <label className="form-label">Payment Method *</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('Cash')}
                       className={`btn ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ padding: '0.75rem' }}
+                      style={{ padding: '0.65rem 0.5rem', fontSize: '0.85rem' }}
                     >
-                      <DollarSign size={16} />
+                      <DollarSign size={15} />
                       <span>Cash</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('Transfer')}
                       className={`btn ${paymentMethod === 'Transfer' ? 'btn-cyan' : 'btn-secondary'}`}
-                      style={{ padding: '0.75rem' }}
+                      style={{ padding: '0.65rem 0.5rem', fontSize: '0.85rem' }}
                     >
-                      <CreditCard size={16} />
+                      <CreditCard size={15} />
                       <span>Transfer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod('Split');
+                        if (!cashSplitAmount && !transferSplitAmount && activeVisitForPay) {
+                          // Suggest 50/50 split of remaining balance
+                          const half = Math.round((activeVisitForPay.balance_amount / 2) * 100) / 100;
+                          setCashSplitAmount(String(half));
+                          setTransferSplitAmount(String(activeVisitForPay.balance_amount - half));
+                        }
+                      }}
+                      className={`btn ${paymentMethod === 'Split' ? 'btn-purple' : 'btn-secondary'}`}
+                      style={{ padding: '0.65rem 0.5rem', fontSize: '0.85rem' }}
+                    >
+                      <CreditCard size={15} />
+                      <span>Split (Both)</span>
                     </button>
                   </div>
                 </div>
+
+                {paymentMethod !== 'Split' ? (
+                  <div className="form-group">
+                    <label className="form-label">Payment Amount ({settings.currency_symbol}) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      autoFocus
+                      placeholder="0.00"
+                      value={paymentAmount}
+                      onChange={(e) => setPaymentAmount(e.target.value)}
+                      className="form-input"
+                      style={{ fontSize: '1.25rem', fontWeight: 700 }}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Cash Portion ({settings.currency_symbol}) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          placeholder="0.00"
+                          value={cashSplitAmount}
+                          onChange={(e) => setCashSplitAmount(e.target.value)}
+                          className="form-input"
+                          style={{ fontSize: '1.1rem', fontWeight: 700, borderColor: 'var(--emerald-border)' }}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Transfer Portion ({settings.currency_symbol}) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          placeholder="0.00"
+                          value={transferSplitAmount}
+                          onChange={(e) => setTransferSplitAmount(e.target.value)}
+                          className="form-input"
+                          style={{ fontSize: '1.1rem', fontWeight: 700, borderColor: 'var(--cyan-border)' }}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        padding: '0.5rem 0.75rem',
+                        background: 'var(--bg-input)',
+                        borderRadius: 'var(--radius-sm)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '0.82rem',
+                        marginBottom: '1rem',
+                      }}
+                    >
+                      <span style={{ color: 'var(--text-secondary)' }}>Combined Split Total:</span>
+                      <strong
+                        style={{
+                          color:
+                            (parseFloat(cashSplitAmount) || 0) + (parseFloat(transferSplitAmount) || 0) >
+                            activeVisitForPay.balance_amount
+                              ? 'var(--rose-danger)'
+                              : 'var(--emerald-accent)',
+                        }}
+                      >
+                        {formatCurrency(
+                          (parseFloat(cashSplitAmount) || 0) + (parseFloat(transferSplitAmount) || 0),
+                          settings.currency_symbol
+                        )}
+                      </strong>
+                    </div>
+                  </div>
+                )}
 
                 <div className="form-group">
                   <label className="form-label">Transaction Notes / Reference</label>

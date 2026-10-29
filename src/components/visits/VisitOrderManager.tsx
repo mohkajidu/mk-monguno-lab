@@ -39,6 +39,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [visitNotes, setVisitNotes] = useState('');
   const [newVisitError, setNewVisitError] = useState<string | null>(null);
+  const [isCreatingVisit, setIsCreatingVisit] = useState(false);
 
   const visits = store.getVisits();
   const patients = store.getPatients();
@@ -89,8 +90,9 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
       .map((t) => t.current_price)
   );
 
-  const handleCreateVisit = (e: React.FormEvent) => {
+  const handleCreateVisit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCreatingVisit) return;
     setNewVisitError(null);
 
     if (!selectedPatientId) {
@@ -102,8 +104,9 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
       return;
     }
 
+    setIsCreatingVisit(true);
     try {
-      const created = store.createVisitWithOrders(
+      const created = await store.createVisitWithOrders(
         selectedPatientId,
         selectedTestIds,
         visitNotes.trim() || undefined
@@ -112,8 +115,11 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
       setSelectedVisit(created);
     } catch (err: unknown) {
       setNewVisitError(err instanceof Error ? err.message : 'Failed to create visit.');
+    } finally {
+      setIsCreatingVisit(false);
     }
   };
+
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
@@ -539,8 +545,8 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                   <button type="button" onClick={handleCloseNewVisit} className="btn btn-secondary">
                     Cancel
                   </button>
-                  <button type="submit" className="btn btn-primary">
-                    Create Visit & Lock Prices
+                  <button type="submit" className="btn btn-primary" disabled={isCreatingVisit}>
+                    {isCreatingVisit ? 'Creating Visit & Locking Prices...' : 'Create Visit & Lock Prices'}
                   </button>
                 </div>
               </div>

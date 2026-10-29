@@ -2,10 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 import './styles/index.css';
 
 import { store } from './lib/store';
+import { signOut, getStaffProfileForCurrentUser } from './lib/dataAccess';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
 import type { StaffProfile, LabSettings, PatientVisit, Patient } from './types';
 
-// Layout
+// Layout & Auth
 import { Header } from './components/layout/Header';
+import { LoginScreen } from './components/auth/LoginScreen';
 
 // Modals
 import { NormalStaffClosingModal } from './components/closing/NormalStaffClosingModal';
@@ -79,17 +82,69 @@ function App() {
     return unsub;
   }, []);
 
+  // Supabase Auth session synchronization
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    // Check initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!session) {
+        store.setAuthenticatedStaff(null);
+        setCurrentStaff(null);
+      } else {
+        getStaffProfileForCurrentUser().then(({ data: profile }) => {
+          if (profile && profile.is_active) {
+            store.setAuthenticatedStaff(profile);
+            setCurrentStaff(profile);
+          } else {
+            store.setAuthenticatedStaff(null);
+            setCurrentStaff(null);
+          }
+        });
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_OUT' || !session) {
+        store.setAuthenticatedStaff(null);
+        setCurrentStaff(null);
+      } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+        const { data: profile } = await getStaffProfileForCurrentUser();
+        if (profile && profile.is_active) {
+          store.setAuthenticatedStaff(profile);
+          setCurrentStaff(profile);
+        } else {
+          store.setAuthenticatedStaff(null);
+          setCurrentStaff(null);
+        }
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    if (isSupabaseConfigured) {
+      await signOut();
+    }
+    store.setAuthenticatedStaff(null);
+    setCurrentStaff(null);
+  };
+
   const isSuperuser = currentStaff?.role === 'superuser';
 
   // Auto-redirect superuser to dashboard on login
   useEffect(() => {
     if (isSuperuser && activeTab === 'patients') {
       setActiveTab('dashboard');
-    }
-    if (!isSuperuser && activeTab === 'dashboard') {
+    } else if (!isSuperuser && activeTab === 'dashboard') {
       setActiveTab('patients');
     }
-  }, [isSuperuser]);
+  }, [isSuperuser, activeTab]);
 
   // Compute visible navigation tabs
   const visibleTabs = ALL_TABS.filter((tab) => {
@@ -176,6 +231,18 @@ function App() {
     }
   };
 
+  // If Supabase is configured and no staff is authenticated, show LoginScreen
+  if (isSupabaseConfigured && !currentStaff) {
+    return (
+      <LoginScreen
+        onLoginSuccess={(staff) => {
+          store.setAuthenticatedStaff(staff);
+          setCurrentStaff(staff);
+        }}
+      />
+    );
+  }
+
   return (
     <div
       style={{
@@ -191,6 +258,7 @@ function App() {
         settings={settings}
         onOpenClosingModal={() => setIsClosingModalOpen(true)}
         onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onSignOut={handleSignOut}
       />
 
       {/* Tab Navigation */}

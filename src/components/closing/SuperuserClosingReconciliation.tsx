@@ -71,7 +71,7 @@ export const SuperuserClosingReconciliation: React.FC = () => {
     setCorrectionError(null);
   };
 
-  const handleSaveCorrection = (e: React.FormEvent) => {
+  const handleSaveCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedClosingForCorrection) return;
     const newAmount = parseFloat(correctionAmount);
@@ -85,7 +85,7 @@ export const SuperuserClosingReconciliation: React.FC = () => {
     }
 
     try {
-      store.authorizeClosingCorrection(
+      await store.authorizeClosingCorrection(
         selectedClosingForCorrection.id,
         newAmount,
         correctionReason.trim()

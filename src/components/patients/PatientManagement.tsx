@@ -41,6 +41,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     exactMatch?: Patient;
     ambiguousMatches: Patient[];
   } | null>(null);
+  const [isRegistering, setIsRegistering] = useState(false);
 
   const patients = store.searchPatients(searchQuery);
   const settings = store.getSettings();
@@ -83,9 +84,11 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     executeRegistration();
   };
 
-  const executeRegistration = () => {
+  const executeRegistration = async () => {
+    if (isRegistering) return;
+    setIsRegistering(true);
     try {
-      const newPat = store.registerPatient({
+      const newPat = await store.registerPatient({
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
         age_years: ageYears ? parseInt(ageYears, 10) : undefined,
@@ -100,6 +103,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
       setSelectedPatient(newPat);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Registration failed.');
+    } finally {
+      setIsRegistering(false);
     }
   };
 
@@ -589,9 +594,10 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
               <button
                 onClick={executeRegistration}
                 className="btn btn-danger"
+                disabled={isRegistering}
                 title="Only if this is confirmed to be a completely different individual"
               >
-                No Match: Create New Patient Anyway
+                {isRegistering ? 'Registering...' : 'No Match: Create New Patient Anyway'}
               </button>
             </div>
           </div>

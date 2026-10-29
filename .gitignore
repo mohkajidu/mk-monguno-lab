@@ -28,3 +28,24 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Supabase CLI temporary files (not source code)
+supabase/.temp/
+
+# Local SQL execution working copies (not deployable application source)
+proposals/
+
+# Internal planning, audit, and deployment runbook documents
+# These contain the production Supabase project reference and are not
+# required to build, run, or test the application.
+DATA_MIGRATION_PLAN.md
+PROJECT_COMPLETION_REPORT.md
+PHASE_*.md
+PRODUCTION_*.md
+supabase/SECURITY_MIGRATION_REVIEW.md
+
+# Database dumps, backups, and credential files
+*.sql.bak
+*.dump
+*.backup
+*.credentials

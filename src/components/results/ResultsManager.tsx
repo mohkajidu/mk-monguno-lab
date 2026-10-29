@@ -64,28 +64,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
     }
   }
 
-  // Handle incoming prop from other view
-  React.useEffect(() => {
-    if (initialOrderedTestId) {
-      const target = allOrderedTests.find((o) => o.id === initialOrderedTestId);
-      if (target) {
-        handleOpenResultEntry(target);
-      }
-    }
-  }, [initialOrderedTestId]);
-
-  const filteredOrders = allOrderedTests.filter((item) => {
-    const matchesSearch =
-      item.test_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.test_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.visit?.patient?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.visit?.patient?.patient_number.toLowerCase().includes(searchQuery.toLowerCase());
-    const resultStatus = item.result?.status || 'pending';
-    const matchesStatus = statusFilter === 'all' || resultStatus === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
-
-  const handleOpenResultEntry = (order: OrderedTest) => {
+  const handleOpenResultEntry = React.useCallback((order: OrderedTest) => {
     setActiveOrderForEntry(order);
     const existing = store.getResultForOrderedTest(order.id);
     const testDef = store.getLabTests(true).find((t) => t.id === order.test_id);
@@ -102,7 +81,28 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
       setClinicalNotes('');
     }
     setEntryError(null);
-  };
+  }, []);
+
+  // Handle incoming prop from other view
+  React.useEffect(() => {
+    if (initialOrderedTestId) {
+      const target = allOrderedTests.find((o) => o.id === initialOrderedTestId);
+      if (target) {
+        handleOpenResultEntry(target);
+      }
+    }
+  }, [initialOrderedTestId, handleOpenResultEntry]);
+
+  const filteredOrders = allOrderedTests.filter((item) => {
+    const matchesSearch =
+      item.test_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.test_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.visit?.patient?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.visit?.patient?.patient_number.toLowerCase().includes(searchQuery.toLowerCase());
+    const resultStatus = item.result?.status || 'pending';
+    const matchesStatus = statusFilter === 'all' || resultStatus === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
 
   const handleSaveResult = (submitForReview: boolean) => {
     if (!activeOrderForEntry) return;
@@ -134,7 +134,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
     }
   };
 
-  const handleCommitAmendment = (e: React.FormEvent) => {
+  const handleCommitAmendment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amendResult) return;
     if (!amendmentReason.trim()) {
@@ -142,7 +142,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
       return;
     }
     try {
-      store.amendReleasedResult(amendResult.id, amendedValue, amendmentReason.trim());
+      await store.amendReleasedResult(amendResult.id, amendedValue, amendmentReason.trim());
       setAmendResult(null);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Amendment failed.');
@@ -641,7 +641,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                     CLINICAL DIAGNOSTIC REPORT
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#475569' }}>
-                    Report Date: {new Date().toLocaleDateString()}
+                    Report Date: {reportVisit?.created_at ? new Date(reportVisit.created_at).toLocaleDateString() : '—'}
                   </div>
                 </div>
               </div>

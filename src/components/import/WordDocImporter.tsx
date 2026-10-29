@@ -85,7 +85,7 @@ export const WordDocImporter: React.FC = () => {
     setParseResult({ ...parseResult, extractedRecords: updated });
   };
 
-  const handleExecuteImport = () => {
+  const handleExecuteImport = async () => {
     if (!parseResult) return;
 
     const selected = parseResult.extractedRecords.filter((r) => r.selectedForImport);
@@ -95,6 +95,7 @@ export const WordDocImporter: React.FC = () => {
     }
 
     let importedCount = 0;
+    let updatedCount = 0;
     let skippedCount = 0;
     let ambiguousCount = 0;
     let rejectedCount = 0;
@@ -115,15 +116,26 @@ export const WordDocImporter: React.FC = () => {
       }
 
       try {
-        // Register patient
-        store.registerPatient({
-          full_name: rec.fullName,
-          phone: rec.phone,
-          age_years: rec.ageYears,
-          gender: rec.gender || 'Unknown',
-          address: rec.address,
-        });
-        importedCount++;
+        if (rec.matchedExistingPatientId) {
+          // Matched existing patient -> Do NOT create a duplicate patient number.
+          // Update the existing patient record with any newly extracted details.
+          store.updatePatient(rec.matchedExistingPatientId, {
+            phone: rec.phone || undefined,
+            age_years: rec.ageYears || undefined,
+            address: rec.address || undefined,
+          });
+          updatedCount++;
+        } else {
+          // Genuinely new patient -> Assign next sequential patient number
+          await store.registerPatient({
+            full_name: rec.fullName,
+            phone: rec.phone,
+            age_years: rec.ageYears,
+            gender: rec.gender || 'Unknown',
+            address: rec.address,
+          });
+          importedCount++;
+        }
       } catch (e) {
         console.error('Failed to import record', rec, e);
         rejectedCount++;
@@ -136,7 +148,7 @@ export const WordDocImporter: React.FC = () => {
       file_hash: parseResult.fileHash,
       total_records_extracted: parseResult.extractedRecords.length,
       imported_count: importedCount,
-      updated_count: 0,
+      updated_count: updatedCount,
       skipped_count: skippedCount,
       rejected_count: rejectedCount,
       ambiguous_count: ambiguousCount,
@@ -260,9 +272,15 @@ export const WordDocImporter: React.FC = () => {
               <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{importSummary.file_name}</div>
             </div>
             <div style={{ background: 'var(--bg-input)', padding: '0.85rem', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>PATIENTS CREATED</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>NEW PATIENTS CREATED</div>
               <div style={{ fontWeight: 800, fontSize: '1.25rem', color: 'var(--emerald-accent)' }}>
                 {importSummary.imported_count}
+              </div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: '0.85rem', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>MATCHED & UPDATED</div>
+              <div style={{ fontWeight: 800, fontSize: '1.25rem', color: 'var(--cyan-accent)' }}>
+                {importSummary.updated_count}
               </div>
             </div>
             <div style={{ background: 'var(--bg-input)', padding: '0.85rem', borderRadius: 'var(--radius-md)' }}>

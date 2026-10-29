@@ -12,6 +12,46 @@ import {
 import { store } from '../../lib/store';
 import { formatCurrency, sumMoney, getBusinessDate } from '../../lib/calculations';
 
+interface StatCardProps {
+  label: string;
+  value: string | number;
+  icon: React.ElementType;
+  color: string;
+  sub?: string;
+}
+
+const StatCard: React.FC<StatCardProps> = ({
+  label,
+  value,
+  icon: Icon,
+  color,
+  sub,
+}) => (
+  <div className="glass-panel" style={{ padding: '1.25rem' }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+        {label}
+      </span>
+      <div
+        style={{
+          width: '34px',
+          height: '34px',
+          borderRadius: 'var(--radius-md)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: `${color}20`,
+          color,
+        }}
+      >
+        <Icon size={18} />
+      </div>
+    </div>
+    <div style={{ fontSize: '1.6rem', fontWeight: 900, color, lineHeight: 1 }}>{value}</div>
+    {sub && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>{sub}</div>}
+  </div>
+);
+
 export const SuperuserDashboard: React.FC = () => {
   const settings = store.getSettings();
   const [dateFrom, setDateFrom] = useState<string>(() => {
@@ -50,44 +90,6 @@ export const SuperuserDashboard: React.FC = () => {
     const todayClosing = closings.find((c) => c.staff_id === s.id && c.business_date === todayDate);
     return { staff: s, cash, transfers, total: sumMoney(cash, transfers), todayClosing };
   }).filter((row) => row.total > 0 || row.todayClosing);
-
-  const StatCard = ({
-    label,
-    value,
-    icon: Icon,
-    color,
-    sub,
-  }: {
-    label: string;
-    value: string | number;
-    icon: React.ElementType;
-    color: string;
-    sub?: string;
-  }) => (
-    <div className="glass-panel" style={{ padding: '1.25rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-          {label}
-        </span>
-        <div
-          style={{
-            width: '34px',
-            height: '34px',
-            borderRadius: 'var(--radius-md)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: `${color}20`,
-            color,
-          }}
-        >
-          <Icon size={18} />
-        </div>
-      </div>
-      <div style={{ fontSize: '1.6rem', fontWeight: 900, color, lineHeight: 1 }}>{value}</div>
-      {sub && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>{sub}</div>}
-    </div>
-  );
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>

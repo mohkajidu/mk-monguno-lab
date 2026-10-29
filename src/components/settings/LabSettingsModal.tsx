@@ -213,7 +213,7 @@ export const LabSettingsModal: React.FC<LabSettingsModalProps> = ({ isOpen, onCl
               }}
             >
               <strong>Patient Number Format:</strong>{' '}
-              {prefix.trim().toUpperCase() || 'MKM'}-{new Date().getFullYear()}-XXXX (sequential from next registered patient)
+              {prefix.trim().toUpperCase() || 'MKM'}-{new Date(current.created_at || '2026-01-01').getFullYear()}-XXXX (sequential from next registered patient)
             </div>
           </div>
 
