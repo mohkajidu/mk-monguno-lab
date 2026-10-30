@@ -73,6 +73,7 @@ function App() {
   const [activeTab, setActiveTab] = useState<TabId>('patients');
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   // Cross-component linking state
   const [visitForPayment, setVisitForPayment] = useState<PatientVisit | null>(null);
@@ -373,8 +374,6 @@ function App() {
       />
     );
   }
-
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   return (
     <div
