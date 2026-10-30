@@ -160,7 +160,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
           justifyContent: 'space-between',
         }}
       >
-        <div style={{ position: 'relative', width: '320px' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '380px', minWidth: '0' }}>
           <Search
             size={16}
             style={{
@@ -199,10 +199,11 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
 
       {/* Layout: Visits Table on Left, Visit Detail on Right */}
       <div
+        className={selectedVisit ? "grid-split-view-rev" : ""}
         style={{
           display: 'grid',
-          gridTemplateColumns: selectedVisit ? '1fr 420px' : '1fr',
-          gap: '1.5rem',
+          gridTemplateColumns: selectedVisit ? undefined : '1fr',
+          gap: '1.25rem',
           alignItems: 'start',
         }}
       >
@@ -296,6 +297,18 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
         {/* Selected Visit Inspector Sidebar */}
         {selectedVisit && (
           <div className="glass-panel" style={{ padding: '1.25rem' }}>
+            {/* Mobile Return to List Button */}
+            <div className="mobile-only" style={{ marginBottom: '0.65rem' }}>
+              <button
+                type="button"
+                onClick={() => setSelectedVisit(null)}
+                className="btn btn-secondary btn-sm"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <span>← Back to Visits List</span>
+              </button>
+            </div>
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <div>
                 <span className="code-tag">{selectedVisit.visit_number}</span>
@@ -497,6 +510,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                               alignItems: 'center',
                               justifyContent: 'space-between',
                               cursor: 'pointer',
+                              minHeight: '44px',
                               background: isChecked ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
                               borderBottom: '1px solid var(--border-light)',
                             }}

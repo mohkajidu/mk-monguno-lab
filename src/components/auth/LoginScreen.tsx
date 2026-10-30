@@ -141,7 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         background: 'var(--bg-primary)',
         backgroundImage:
           'radial-gradient(ellipse at 20% 20%, rgba(16, 185, 129, 0.08) 0%, transparent 60%), radial-gradient(ellipse at 80% 80%, rgba(6, 182, 212, 0.08) 0%, transparent 60%)',
-        padding: '1.5rem',
+        padding: '1rem',
       }}
     >
       <div
@@ -149,7 +149,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         style={{
           width: '100%',
           maxWidth: '440px',
-          padding: '2.5rem 2rem',
+          padding: '2rem 1.25rem',
           borderRadius: 'var(--radius-lg)',
           boxShadow: '0 20px 40px rgba(0, 0, 0, 0.35)',
         }}

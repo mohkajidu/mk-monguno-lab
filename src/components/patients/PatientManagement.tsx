@@ -162,10 +162,11 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
 
       {/* Main Grid: Search/List on Left, Patient Record on Right */}
       <div
+        className={selectedPatient ? "grid-split-view" : ""}
         style={{
           display: 'grid',
-          gridTemplateColumns: selectedPatient ? '400px 1fr' : '1fr',
-          gap: '1.5rem',
+          gridTemplateColumns: selectedPatient ? undefined : '1fr',
+          gap: '1.25rem',
           alignItems: 'start',
         }}
       >
@@ -248,6 +249,18 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
         {/* Selected Patient Details & Clinical History Panel */}
         {selectedPatient && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {/* Mobile Return to Search Button */}
+            <div className="mobile-only" style={{ marginBottom: '0.25rem' }}>
+              <button
+                type="button"
+                onClick={() => setSelectedPatient(null)}
+                className="btn btn-secondary btn-sm"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <span>← Back to Patients Search</span>
+              </button>
+            </div>
+
             {/* Demographics Card */}
             <div className="glass-panel" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
@@ -417,7 +430,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Phone Number</label>
                     <input
@@ -442,7 +455,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Gender *</label>
                     <select

@@ -172,7 +172,7 @@ export const TestCatalogueManager: React.FC = () => {
           justifyContent: 'space-between',
         }}
       >
-        <div style={{ position: 'relative', width: '300px' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '360px', minWidth: '0' }}>
           <Search
             size={16}
             style={{
@@ -330,7 +330,7 @@ export const TestCatalogueManager: React.FC = () => {
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Test Code *</label>
                     <input
@@ -356,7 +356,7 @@ export const TestCatalogueManager: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Category *</label>
                     <input
@@ -383,7 +383,7 @@ export const TestCatalogueManager: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Sample Type</label>
                     <input
@@ -409,7 +409,7 @@ export const TestCatalogueManager: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1rem' }}>
+                <div className="grid-responsive-2">
                   <div className="form-group">
                     <label className="form-label">Reference Range</label>
                     <input

@@ -10,6 +10,7 @@ import {
   ChevronDown,
   LogOut,
   ShieldCheck,
+  Menu,
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -21,6 +22,7 @@ interface HeaderProps {
   onOpenClosingModal: () => void;
   onOpenSettingsModal: () => void;
   onSignOut: () => void;
+  onOpenMobileMenu?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,6 +31,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenClosingModal,
   onOpenSettingsModal,
   onSignOut,
+  onOpenMobileMenu,
 }) => {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [showUserDropdown, setShowUserDropdown] = useState(false);
@@ -48,21 +51,35 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="app-header no-print">
-      <div className="brand-badge">
-        <div className="icon-box">
-          <FlaskConical size={20} />
-        </div>
-        <div>
-          <div style={{ fontSize: '1.05rem', fontWeight: 800, letterSpacing: '-0.01em', color: 'var(--text-primary)' }}>
-            {settings.lab_name}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        {onOpenMobileMenu && (
+          <button
+            onClick={onOpenMobileMenu}
+            className="btn btn-secondary btn-sm mobile-only"
+            title="Open navigation menu"
+            style={{ padding: '0.45rem', minWidth: '40px', minHeight: '40px' }}
+            id="mobile-nav-toggle-btn"
+          >
+            <Menu size={18} />
+          </button>
+        )}
+
+        <div className="brand-badge">
+          <div className="icon-box" style={{ flexShrink: 0 }}>
+            <FlaskConical size={18} />
           </div>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-            {settings.lab_tagline || 'Medical Diagnostic Laboratory Information System'}
+          <div>
+            <div className="brand-name" style={{ fontSize: '1.05rem', fontWeight: 800, letterSpacing: '-0.01em', color: 'var(--text-primary)', lineHeight: 1.2 }}>
+              {settings.lab_name}
+            </div>
+            <div className="brand-tagline" style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+              {settings.lab_tagline || 'Medical Diagnostic Laboratory Information System'}
+            </div>
           </div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         {/* Daily Cash Closing Button for Normal Staff */}
         {currentStaff?.role === 'normal_user' && (
           <button
@@ -71,7 +88,8 @@ export const Header: React.FC<HeaderProps> = ({
             title="Submit today's physical cash closing"
           >
             <Wallet size={15} />
-            <span>Submit Daily Closing</span>
+            <span className="desktop-only">Submit Daily Closing</span>
+            <span className="mobile-only">Closing</span>
           </button>
         )}
 
@@ -81,6 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenSettingsModal}
             className="btn btn-secondary btn-sm"
             title="Laboratory Settings & Numbering Configuration"
+            style={{ padding: '0.45rem', minWidth: '38px', minHeight: '38px' }}
           >
             <Settings size={15} />
             <span style={{ display: 'none' }}>Settings</span>
@@ -92,9 +111,9 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={toggleTheme}
           className="btn btn-secondary btn-sm"
           title="Toggle Dark / Light Mode"
-          style={{ padding: '0.45rem' }}
+          style={{ padding: '0.45rem', minWidth: '38px', minHeight: '38px' }}
         >
-          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
 
         {/* User Account / Profile Dropdown */}
@@ -102,21 +121,21 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={() => setShowUserDropdown(!showUserDropdown)}
             className="btn btn-secondary btn-sm"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 0.75rem' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 0.65rem', minHeight: '38px' }}
             id="user-profile-menu-btn"
           >
             {currentStaff?.role === 'superuser' ? (
-              <ShieldAlert size={16} style={{ color: 'var(--purple-accent)' }} />
+              <ShieldAlert size={16} style={{ color: 'var(--purple-accent)', flexShrink: 0 }} />
             ) : (
-              <UserCheck size={16} style={{ color: 'var(--emerald-accent)' }} />
+              <UserCheck size={16} style={{ color: 'var(--emerald-accent)', flexShrink: 0 }} />
             )}
-            <div style={{ textAlign: 'left', lineHeight: 1.2 }}>
+            <div className="desktop-only" style={{ textAlign: 'left', lineHeight: 1.2 }}>
               <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>{currentStaff?.full_name || 'Select Staff'}</div>
               <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                {currentStaff?.role === 'superuser' ? 'Superuser / Director' : 'Normal Staff'}
+                {currentStaff?.role === 'superuser' ? 'Superuser' : 'Normal Staff'}
               </div>
             </div>
-            <ChevronDown size={14} style={{ color: 'var(--text-muted)' }} />
+            <ChevronDown size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
           </button>
 
           {showUserDropdown && (
@@ -126,7 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
                 position: 'absolute',
                 right: 0,
                 top: '120%',
-                width: '300px',
+                width: 'min(300px, calc(100vw - 1.5rem))',
                 zIndex: 60,
                 padding: '0.85rem',
                 borderRadius: 'var(--radius-md)',

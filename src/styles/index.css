@@ -512,3 +512,317 @@ body {
   70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
   100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
+
+/* ==========================================================================
+   MOBILE RESPONSIVENESS & ERGONOMIC TOUCH SYSTEM
+   Breakpoints: Desktop (>1024px) | Tablet (768px-1024px) | Mobile (320px-767px)
+   ========================================================================== */
+
+/* Universal Layout Safety */
+html, body {
+  overflow-x: hidden;
+  width: 100%;
+  position: relative;
+}
+
+.view-container {
+  padding: 1.5rem;
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Fluid Responsive Grid Utilities */
+.grid-responsive-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1rem;
+}
+
+.grid-responsive-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+}
+
+.grid-responsive-4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 1rem;
+}
+
+.grid-split-view {
+  display: grid;
+  grid-template-columns: minmax(320px, 400px) 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.grid-split-view-rev {
+  display: grid;
+  grid-template-columns: 1fr minmax(320px, 420px);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* Mobile Touch Targets (approx 44px minimum for comfortable tapping) */
+.btn {
+  min-height: 42px;
+  touch-action: manipulation;
+}
+
+.btn-sm {
+  min-height: 36px;
+}
+
+.form-input, .form-select, .form-textarea {
+  min-height: 42px;
+  font-size: 16px; /* Prevents auto-zoom on iOS Safari */
+}
+
+/* Mobile Header & Brand */
+.mobile-only {
+  display: none !important;
+}
+
+.desktop-only {
+  display: flex !important;
+}
+
+/* Mobile Bottom Navigation Bar */
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* Mobile Drawer */
+.mobile-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 7, 13, 0.75);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 100;
+  display: flex;
+  justify-content: flex-end;
+  animation: fadeIn 0.2s ease-out;
+}
+
+.mobile-drawer {
+  width: 300px;
+  max-width: 85vw;
+  height: 100%;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border-medium);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  animation: slideInRight 0.25s ease-out;
+}
+
+@keyframes slideInRight {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+.mobile-drawer-header {
+  padding: 1.25rem 1rem;
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mobile-drawer-body {
+  padding: 0.75rem;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mobile-drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.92rem;
+  background: transparent;
+  border: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  min-height: 46px;
+  transition: all 0.15s ease;
+}
+
+.mobile-drawer-item:hover, .mobile-drawer-item:active {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.mobile-drawer-item.active {
+  background: var(--emerald-subtle);
+  color: var(--emerald-accent);
+  border: 1px solid var(--emerald-border);
+}
+
+/* Tablet & Mobile Breakpoints (max-width: 1024px) */
+@media (max-width: 1024px) {
+  .grid-split-view, .grid-split-view-rev {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Mobile Breakpoint (max-width: 768px) */
+@media (max-width: 768px) {
+  .mobile-only {
+    display: flex !important;
+  }
+
+  .desktop-only {
+    display: none !important;
+  }
+
+  .view-container {
+    padding: 1rem 0.75rem 5.5rem 0.75rem; /* bottom padding for bottom nav */
+  }
+
+  .app-header {
+    padding: 0.65rem 0.85rem;
+  }
+
+  .brand-badge .brand-tagline {
+    display: none;
+  }
+
+  .brand-badge .icon-box {
+    width: 32px;
+    height: 32px;
+  }
+
+  .brand-badge .brand-name {
+    font-size: 0.95rem !important;
+  }
+
+  /* Desktop nav tabs replaced or supplemented by mobile navigation */
+  .nav-tabs {
+    padding: 0.25rem 0.5rem 0;
+    gap: 0.25rem;
+  }
+
+  .nav-tab-btn {
+    padding: 0.6rem 0.75rem;
+    font-size: 0.8rem;
+  }
+
+  /* Mobile Bottom Navigation Bar */
+  .mobile-bottom-nav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 60px;
+    background: rgba(9, 13, 22, 0.96);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border-medium);
+    z-index: 45;
+    justify-content: space-around;
+    align-items: center;
+    padding: 0 0.25rem;
+  }
+
+  .mobile-bottom-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.35rem 0.5rem;
+    border-radius: var(--radius-sm);
+    flex: 1;
+    min-height: 48px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .mobile-bottom-nav-btn.active {
+    color: var(--cyan-accent);
+  }
+
+  .mobile-bottom-nav-btn.active .nav-icon {
+    transform: scale(1.1);
+  }
+
+  /* Grids Stack */
+  .grid-responsive-2, .grid-responsive-3 {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+
+  /* Modals */
+  .modal-overlay {
+    padding: 0.5rem;
+    align-items: flex-end; /* Sheet style on mobile */
+  }
+
+  .modal-content {
+    max-height: 92dvh;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .modal-header {
+    padding: 1rem 1.15rem;
+  }
+
+  .modal-body {
+    padding: 1.15rem;
+  }
+
+  .modal-footer {
+    padding: 1rem 1.15rem;
+    flex-direction: column-reverse;
+    gap: 0.5rem;
+  }
+
+  .modal-footer .btn {
+    width: 100% !important;
+  }
+}
+
+/* Extra Small Mobile (max-width: 480px) */
+@media (max-width: 480px) {
+  .view-container {
+    padding: 0.75rem 0.5rem 5.5rem 0.5rem;
+  }
+
+  .glass-panel {
+    border-radius: var(--radius-md);
+  }
+
+  .btn {
+    font-size: 0.82rem;
+    padding: 0.5rem 0.85rem;
+  }
+
+  .btn-sm {
+    font-size: 0.75rem;
+    padding: 0.35rem 0.6rem;
+  }
+
+  .data-table th, .data-table td {
+    padding: 0.65rem 0.6rem;
+    font-size: 0.8rem;
+  }
+}

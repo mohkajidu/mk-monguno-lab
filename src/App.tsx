@@ -374,6 +374,8 @@ function App() {
     );
   }
 
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+
   return (
     <div
       style={{
@@ -390,10 +392,11 @@ function App() {
         onOpenClosingModal={() => setIsClosingModalOpen(true)}
         onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
         onSignOut={handleSignOut}
+        onOpenMobileMenu={() => setIsMobileDrawerOpen(true)}
       />
 
-      {/* Tab Navigation */}
-      <nav className="nav-tabs no-print">
+      {/* Tab Navigation (Desktop / Tablet) */}
+      <nav className="nav-tabs no-print desktop-only">
         {visibleTabs.map((tab) => (
           <button
             key={tab.id}
@@ -408,7 +411,166 @@ function App() {
       </nav>
 
       {/* Main Content Area */}
-      <main style={{ minHeight: 'calc(100vh - 130px)' }}>{renderContent()}</main>
+      <main style={{ minHeight: 'calc(100vh - 130px)', width: '100%', overflowX: 'hidden' }}>{renderContent()}</main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <div className="mobile-bottom-nav no-print" id="mobile-bottom-navigation">
+        <button
+          className={`mobile-bottom-nav-btn ${activeTab === 'patients' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('patients');
+            setIsMobileDrawerOpen(false);
+          }}
+          id="mobile-bottom-tab-patients"
+        >
+          <span className="nav-icon" style={{ fontSize: '1.25rem' }}>🧑‍⚕️</span>
+          <span>Patients</span>
+        </button>
+
+        <button
+          className={`mobile-bottom-nav-btn ${activeTab === 'visits' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('visits');
+            setIsMobileDrawerOpen(false);
+          }}
+          id="mobile-bottom-tab-visits"
+        >
+          <span className="nav-icon" style={{ fontSize: '1.25rem' }}>🔬</span>
+          <span>Visits</span>
+        </button>
+
+        <button
+          className={`mobile-bottom-nav-btn ${activeTab === 'payments' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('payments');
+            setIsMobileDrawerOpen(false);
+          }}
+          id="mobile-bottom-tab-payments"
+        >
+          <span className="nav-icon" style={{ fontSize: '1.25rem' }}>💰</span>
+          <span>Payments</span>
+        </button>
+
+        <button
+          className={`mobile-bottom-nav-btn ${activeTab === 'results' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('results');
+            setIsMobileDrawerOpen(false);
+          }}
+          id="mobile-bottom-tab-results"
+        >
+          <span className="nav-icon" style={{ fontSize: '1.25rem' }}>📄</span>
+          <span>Results</span>
+        </button>
+
+        <button
+          className={`mobile-bottom-nav-btn ${isMobileDrawerOpen ? 'active' : ''}`}
+          onClick={() => setIsMobileDrawerOpen(!isMobileDrawerOpen)}
+          id="mobile-bottom-tab-more"
+        >
+          <span className="nav-icon" style={{ fontSize: '1.25rem' }}>☰</span>
+          <span>Menu</span>
+        </button>
+      </div>
+
+      {/* Mobile Navigation Drawer */}
+      {isMobileDrawerOpen && (
+        <div
+          className="mobile-drawer-overlay no-print"
+          onClick={() => setIsMobileDrawerOpen(false)}
+          id="mobile-nav-drawer-overlay"
+        >
+          <div
+            className="mobile-drawer"
+            onClick={(e) => e.stopPropagation()}
+            id="mobile-nav-drawer"
+          >
+            <div className="mobile-drawer-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <span style={{ fontSize: '1.2rem' }}>🔬</span>
+                <div>
+                  <div style={{ fontSize: '0.95rem', fontWeight: 800 }}>Laboratory Menu</div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    {currentStaff.full_name} ({currentStaff.role === 'superuser' ? 'Director' : 'Staff'})
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsMobileDrawerOpen(false)}
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '0.35rem 0.6rem' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mobile-drawer-body">
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', padding: '0.25rem 0.5rem' }}>
+                Navigation
+              </div>
+
+              {visibleTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  className={`mobile-drawer-item ${activeTab === tab.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  id={`drawer-tab-${tab.id}`}
+                >
+                  <span style={{ fontSize: '1.2rem' }}>{tab.icon}</span>
+                  <span>{tab.label}</span>
+                </button>
+              ))}
+
+              <div style={{ height: '1px', background: 'var(--border-light)', margin: '0.5rem 0' }} />
+
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', padding: '0.25rem 0.5rem' }}>
+                Actions & Quick Links
+              </div>
+
+              {currentStaff?.role === 'normal_user' && (
+                <button
+                  className="mobile-drawer-item"
+                  onClick={() => {
+                    setIsMobileDrawerOpen(false);
+                    setIsClosingModalOpen(true);
+                  }}
+                >
+                  <span style={{ fontSize: '1.1rem' }}>🏦</span>
+                  <span>Submit Daily Closing</span>
+                </button>
+              )}
+
+              {isSuperuser && (
+                <button
+                  className="mobile-drawer-item"
+                  onClick={() => {
+                    setIsMobileDrawerOpen(false);
+                    setIsSettingsModalOpen(true);
+                  }}
+                >
+                  <span style={{ fontSize: '1.1rem' }}>⚙️</span>
+                  <span>Laboratory Settings</span>
+                </button>
+              )}
+
+              <button
+                className="mobile-drawer-item"
+                style={{ color: 'var(--rose-danger)' }}
+                onClick={async () => {
+                  setIsMobileDrawerOpen(false);
+                  await handleSignOut();
+                }}
+              >
+                <span style={{ fontSize: '1.1rem' }}>🚪</span>
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Normal Staff Daily Closing Modal */}
       {currentStaff?.role === 'normal_user' && (

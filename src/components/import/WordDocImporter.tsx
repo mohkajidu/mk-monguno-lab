@@ -182,7 +182,7 @@ export const WordDocImporter: React.FC = () => {
       <div
         className="glass-panel"
         style={{
-          padding: '2.5rem',
+          padding: '1.75rem 1rem',
           textAlign: 'center',
           border: '2px dashed var(--border-medium)',
           borderRadius: 'var(--radius-lg)',
@@ -262,7 +262,7 @@ export const WordDocImporter: React.FC = () => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
               gap: '1rem',
               marginBottom: '1rem',
             }}

@@ -414,7 +414,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1rem' }}>
+              <div className="grid-responsive-2">
                 <div className="form-group">
                   <label className="form-label">Clinical Reference Range</label>
                   <input
@@ -501,7 +501,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                 )}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="grid-responsive-2">
                 {reviewResult.status === 'submitted_for_review' && (
                   <button
                     onClick={() => handleApproveReleaseAction('approve')}
@@ -650,7 +650,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                   gap: '1rem',
                   background: '#f8fafc',
                   border: '1px solid #e2e8f0',
@@ -673,7 +673,8 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
               </div>
 
               {/* Diagnostic Results Table */}
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', marginBottom: '2rem' }}>
+              <div className="table-responsive">
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', marginBottom: '1rem' }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid #0f172a', textAlign: 'left', background: '#f1f5f9' }}>
                     <th style={{ padding: '0.65rem' }}>Investigation / Parameter</th>
@@ -698,10 +699,11 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
 
               {/* Signatures & Release Stamp */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3rem', paddingTop: '1.5rem', borderTop: '1px solid #cbd5e1' }}>
-                <div style={{ textAlign: 'center', width: '220px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1.5rem', marginTop: '2rem', paddingTop: '1.5rem', borderTop: '1px solid #cbd5e1' }}>
+                <div style={{ textAlign: 'center', width: '220px', maxWidth: '100%', flex: '1 1 180px' }}>
                   <div style={{ height: '35px' }}></div>
                   <div style={{ borderTop: '1px solid #000', paddingTop: '0.35rem', fontSize: '0.8rem', fontWeight: 600 }}>
                     Medical Laboratory Scientist
@@ -709,7 +711,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Analyzed & Performed</div>
                 </div>
 
-                <div style={{ textAlign: 'center', width: '220px' }}>
+                <div style={{ textAlign: 'center', width: '220px', maxWidth: '100%', flex: '1 1 180px' }}>
                   <div style={{ height: '35px' }}></div>
                   <div style={{ borderTop: '1px solid #000', paddingTop: '0.35rem', fontSize: '0.8rem', fontWeight: 600 }}>
                     Laboratory Director / Pathologist

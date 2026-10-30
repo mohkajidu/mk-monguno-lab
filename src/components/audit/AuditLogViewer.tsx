@@ -66,7 +66,7 @@ export const AuditLogViewer: React.FC = () => {
           alignItems: 'center',
         }}
       >
-        <div style={{ position: 'relative', width: '300px' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '360px', minWidth: '0' }}>
           <Search
             size={16}
             style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
@@ -86,7 +86,7 @@ export const AuditLogViewer: React.FC = () => {
             value={entityFilter}
             onChange={(e) => setEntityFilter(e.target.value)}
             className="form-select"
-            style={{ width: '180px' }}
+            style={{ minWidth: '150px' }}
           >
             <option value="all">All Entity Types</option>
             {entityTypes.map((et) => (

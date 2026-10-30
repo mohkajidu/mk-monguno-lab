@@ -130,7 +130,7 @@ export const LabSettingsModal: React.FC<LabSettingsModalProps> = ({ isOpen, onCl
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <div className="grid-responsive-2">
               <div className="form-group">
                 <label className="form-label">Phone</label>
                 <input
@@ -167,7 +167,7 @@ export const LabSettingsModal: React.FC<LabSettingsModalProps> = ({ isOpen, onCl
               Operational Configuration
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+            <div className="grid-responsive-3">
               <div className="form-group">
                 <label className="form-label">Patient No. Prefix</label>
                 <input

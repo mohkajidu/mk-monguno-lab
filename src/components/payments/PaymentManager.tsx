@@ -227,7 +227,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
             </h3>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '0.85rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0.85rem' }}>
             {transferQueue
               .filter((t) => t.status === 'pending')
               .map((item) => (
@@ -461,7 +461,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
 
                 <div className="form-group">
                   <label className="form-label">Payment Method *</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
+                  <div className="grid-responsive-3" style={{ gap: '0.5rem' }}>
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('Cash')}
@@ -518,7 +518,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                   </div>
                 ) : (
                   <div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                    <div className="grid-responsive-2" style={{ gap: '0.75rem', marginBottom: '0.75rem' }}>
                       <div className="form-group" style={{ marginBottom: 0 }}>
                         <label className="form-label">Cash Portion ({settings.currency_symbol}) *</label>
                         <input
@@ -725,7 +725,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
 
                 <div className="form-group">
                   <label className="form-label">Verification Decision *</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="grid-responsive-2" style={{ gap: '0.75rem' }}>
                     <button
                       type="button"
                       onClick={() => setVerifyStatus('verified')}

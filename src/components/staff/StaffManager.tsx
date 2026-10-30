@@ -111,7 +111,7 @@ const StaffForm: React.FC<StaffFormProps> = ({
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+      <div className="grid-responsive-2">
         <div className="form-group">
           <label className="form-label">System Role *</label>
           <select
