@@ -116,7 +116,7 @@ export interface OrderedTest {
   test_result?: TestResult;
 }
 
-export type PaymentMethod = 'Cash' | 'Transfer';
+export type PaymentMethod = 'Cash' | 'Transfer' | 'Bank Transfer';
 
 export interface Payment {
   id: string;
@@ -161,13 +161,19 @@ export interface DailyClosing {
   staff_name?: string;
   business_date: string; // YYYY-MM-DD
   physical_cash_submitted: number;
+  transfer_amount_submitted?: number | null;
+  total_received?: number | null;
   expected_cash: number;
+  expected_transfer?: number | null;
+  total_sales?: number | null;
+  difference?: number | null;
   cash_discrepancy: number;
+  reconciliation_version?: number | null;
   status: ClosingStatus;
   reviewed_by?: string;
   reviewer_name?: string;
   reviewed_at?: string;
-  review_notes?: string;
+  review_notes?: string | null;
   submitted_at: string;
 }
 

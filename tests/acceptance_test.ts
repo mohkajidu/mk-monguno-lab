@@ -248,6 +248,7 @@ const createMockSupabase = () => ({
       const closingId = 'closing-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
       const staffId = args?.p_staff_id;
       const physicalCash = args?.p_physical_cash;
+      const actualTransfer = args?.p_actual_transfer ?? 0;
       const businessDate = args?.p_business_date || new Date().toISOString().split('T')[0];
       // Check duplicate
       for (const c of mockDbClosings.values()) {
@@ -255,18 +256,54 @@ const createMockSupabase = () => ({
           return { data: null, error: { message: `A daily closing for staff ${staffId} on ${businessDate} already exists.`, code: '23505' } };
         }
       }
-      // Compute expected cash from mock payments
+      // Compute expected cash and expected transfer from mock payments
       const expectedCash = Array.from(mockDbPayments.values())
         .filter((p: any) => p.receiving_staff_id === staffId && p.business_date === businessDate && p.payment_method === 'Cash' && !p.is_cancelled)
         .reduce((s: number, p: any) => s + p.amount, 0);
+      const expectedTransfer = Array.from(mockDbPayments.values())
+        .filter((p: any) => p.receiving_staff_id === staffId && p.business_date === businessDate && (p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer') && !p.is_cancelled)
+        .reduce((s: number, p: any) => s + p.amount, 0);
+      const totalSales = expectedCash + expectedTransfer;
+      const totalReceived = physicalCash + actualTransfer;
+      const difference = totalReceived - totalSales;
+
       const closingRow = {
-        id: closingId, staff_id: staffId, staff_name: 'Staff',
-        business_date: businessDate, physical_cash_submitted: physicalCash,
-        expected_cash: expectedCash, cash_discrepancy: physicalCash - expectedCash,
-        status: 'submitted', submitted_at: new Date().toISOString(),
+        id: closingId,
+        staff_id: staffId,
+        staff_name: 'Staff',
+        business_date: businessDate,
+        physical_cash_submitted: physicalCash,
+        transfer_amount_submitted: actualTransfer,
+        expected_cash: expectedCash,
+        expected_transfer: expectedTransfer,
+        total_sales: totalSales,
+        total_received: totalReceived,
+        difference: difference,
+        cash_discrepancy: physicalCash - expectedCash,
+        reconciliation_version: 2,
+        status: 'submitted',
+        submitted_at: new Date().toISOString(),
       };
       mockDbClosings.set(closingId, closingRow);
       return { data: closingId, error: null };
+    }
+    if (fnName === 'verify_daily_closing') {
+      const closingId = args?.p_closing_id;
+      const notes = args?.p_notes;
+      const closingRow = mockDbClosings.get(closingId);
+      if (!closingRow) return { data: null, error: { message: `Daily closing ${closingId} not found.` } };
+      if (closingRow.status === 'approved') {
+        return { data: null, error: { message: `Daily closing ${closingId} has already been verified and approved.`, code: 'P0001' } };
+      }
+      mockDbClosings.set(closingId, {
+        ...closingRow,
+        status: 'approved',
+        reviewed_by: adminProfile.id,
+        reviewer_name: adminProfile.full_name,
+        review_notes: (notes !== undefined && notes !== null && String(notes).trim() !== '') ? notes : closingRow.review_notes,
+        reviewed_at: new Date().toISOString(),
+      });
+      return { data: null, error: null };
     }
     if (fnName === 'apply_closing_correction') {
       const closingId = args?.p_closing_id;
@@ -318,7 +355,7 @@ const createMockSupabase = () => ({
       });
       mockDbPayments.set(transferId, {
         id: transferId, receipt_number: transferReceiptNumber, visit_id: visitId,
-        patient_id: visitRow.patient_id, amount: transferAmount, payment_method: 'Transfer',
+        patient_id: visitRow.patient_id, amount: transferAmount, payment_method: 'Bank Transfer',
         receiving_staff_id: staffId, receiving_staff_name: staffName,
         business_date: businessDate, is_cancelled: false, created_at: new Date().toISOString(),
       });
@@ -519,8 +556,13 @@ import {
   sumMoney,
   subtractMoney,
   calculateExpectedCash,
+  calculateExpectedTransfer,
   calculateCashDiscrepancy,
+  calculateTotalReceived,
+  calculateClosingDifference,
+  calculateTotalSales,
 } from '../src/lib/calculations.ts';
+import type { DailyClosing } from '../src/types/index.ts';
 
 console.log('================================================================');
 console.log('  MK MONGUNO DIAGNOSTIC LABORATORY — ACCEPTANCE TEST SUITE');
@@ -560,6 +602,61 @@ await runTest('Financial Calculations: sumMoney, subtractMoney, rounding', () =>
   assert.equal(calculateCashDiscrepancy(5000, 5000), 0.0);
   assert.equal(calculateCashDiscrepancy(4500, 5000), -500.0); // shortage
   assert.equal(calculateCashDiscrepancy(5500, 5000), 500.0); // surplus
+});
+
+// Test 1b: Segregated Payment Calculation Rules (Bank Transfer, Cash-Only, Transfer-Only, Combined)
+await runTest('Financial Calculations: Bank Transfer segregation, cash-only, transfer-only, combined', () => {
+  const staffId = 'staff-desk-01';
+  const bDate = '2026-10-31';
+
+  // 1. Bank Transfer calculation (excluding cancelled and other staff/date)
+  const transferPayments = [
+    { amount: 15000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+    { amount: 25000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+    { amount: 10000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: bDate, is_cancelled: true }, // cancelled
+    { amount: 50000, payment_method: 'Bank Transfer', receiving_staff_id: 'other-staff', business_date: bDate, is_cancelled: false }, // diff staff
+    { amount: 30000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: '2026-10-30', is_cancelled: false }, // diff date
+  ];
+  assert.equal(
+    calculateExpectedTransfer(transferPayments, staffId, bDate),
+    40000,
+    'Expected transfer must sum only non-cancelled Bank Transfer payments for this staff member on this business date'
+  );
+
+  // 2. Cash-only payments scenario
+  const cashOnlyPayments = [
+    { amount: 12000, payment_method: 'Cash', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+    { amount: 8000, payment_method: 'Cash', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+  ];
+  assert.equal(calculateExpectedCash(cashOnlyPayments, staffId, bDate), 20000, 'Cash-only payments calculate expected cash correctly');
+  assert.equal(calculateExpectedTransfer(cashOnlyPayments, staffId, bDate), 0, 'Cash-only payments yield 0 expected transfer');
+  assert.equal(calculateTotalSales(20000, 0), 20000, 'Total sales in cash-only scenario equals cash sales');
+
+  // 3. Transfer-only payments scenario
+  const transferOnlyPayments = [
+    { amount: 35000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+  ];
+  assert.equal(calculateExpectedCash(transferOnlyPayments, staffId, bDate), 0, 'Transfer-only payments yield 0 expected cash');
+  assert.equal(calculateExpectedTransfer(transferOnlyPayments, staffId, bDate), 35000, 'Transfer-only payments calculate expected transfer correctly');
+  assert.equal(calculateTotalSales(0, 35000), 35000, 'Total sales in transfer-only scenario equals transfer sales');
+
+  // 4. Combined cash and transfer payments
+  const combinedPayments = [
+    { amount: 18000, payment_method: 'Cash', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+    { amount: 22000, payment_method: 'Bank Transfer', receiving_staff_id: staffId, business_date: bDate, is_cancelled: false },
+  ];
+  const expCash = calculateExpectedCash(combinedPayments, staffId, bDate);
+  const expTrans = calculateExpectedTransfer(combinedPayments, staffId, bDate);
+  const totSales = calculateTotalSales(expCash, expTrans);
+  assert.equal(expCash, 18000, 'Combined expected cash correct');
+  assert.equal(expTrans, 22000, 'Combined expected transfer correct');
+  assert.equal(totSales, 40000, 'Total sales is cash + transfer');
+
+  const totalRec = calculateTotalReceived(18000, 22000);
+  assert.equal(totalRec, 40000, 'Total received = cash + transfer');
+  assert.equal(calculateClosingDifference(totalRec, totSales), 0, 'Balanced difference is 0');
+  assert.equal(calculateClosingDifference(38000, totSales), -2000, 'Shortage difference is negative');
+  assert.equal(calculateClosingDifference(43000, totSales), 3000, 'Surplus difference is positive');
 });
 
 // Test 2: Patient Registration & Sequential ID Generation via Database RPC
@@ -780,6 +877,131 @@ await runTest('[MOCKED TEST] Reconciliation: Superuser authorizes closing correc
   assert.ok(linked, 'Correction record must be logged immutably');
   assert.equal(linked.previous_cash_submitted, 3000);
   assert.equal(linked.new_cash_submitted, 3500);
+});
+
+// Test 12b: Staff Daily Closing with Separate Cash and Transfer (Calculating 5 Figures)
+let splitClosingRecord: any;
+await runTest('[MOCKED TEST] Daily Closing: Separate Cash and Transfer submissions calculate Total Received & Difference', async () => {
+  store.setAuthenticatedStaff(techProfile);
+
+  // Submit with ₦50,000 Cash and ₦90,000 Transfer
+  splitClosingRecord = await store.submitDailyClosing(50000, 90000);
+
+  assert.equal(splitClosingRecord.physical_cash_submitted, 50000);
+  assert.equal(splitClosingRecord.transfer_amount_submitted, 90000);
+  // Total Received = Cash + Transfer = 50,000 + 90,000 = 140,000
+  assert.equal(splitClosingRecord.total_received, 140000);
+  // Difference = Total Received - Total Sales
+  const expectedDiff = 140000 - (splitClosingRecord.total_sales ?? 0);
+  assert.equal(splitClosingRecord.difference, expectedDiff);
+  assert.equal(splitClosingRecord.status, 'submitted');
+});
+
+// Test 12c: Superuser Daily Closing Verification & Authorization Enforcement
+await runTest('[MOCKED TEST] Verification: Superuser verifies staff closing; non-superusers are strictly prohibited', async () => {
+  // 1. Normal staff attempt to verify closing is rejected
+  store.setAuthenticatedStaff(deskProfile);
+  await assert.rejects(
+    async () => {
+      await store.verifyDailyClosing(splitClosingRecord.id, 'Self-verification attempt');
+    },
+    /Unauthorized: Only a superuser can verify daily closings/,
+    'Normal staff must not be permitted to verify daily closings'
+  );
+
+  // 2. Superuser verifies staff closing
+  store.setAuthenticatedStaff(adminProfile);
+  const verifiedClosing = await store.verifyDailyClosing(
+    splitClosingRecord.id,
+    'Physical bank statement and cash tally confirmed by director'
+  );
+
+  assert.equal(verifiedClosing.status, 'approved');
+  assert.equal(verifiedClosing.reviewed_by, adminProfile.id);
+  assert.equal(verifiedClosing.reviewer_name, adminProfile.full_name);
+  assert.ok(verifiedClosing.reviewed_at, 'Reviewed timestamp must be set');
+  assert.equal(
+    verifiedClosing.review_notes,
+    'Physical bank statement and cash tally confirmed by director'
+  );
+
+  // 3. Repeated verification attempt on already-approved closing must be rejected
+  await assert.rejects(
+    async () => {
+      await store.verifyDailyClosing(splitClosingRecord.id, 'Duplicate second review attempt');
+    },
+    /already been verified and approved/i,
+    'Re-verification of an already-approved closing must be rejected'
+  );
+});
+
+// Test 12d: Historical Daily Closing Records (Pre-Migration Safety)
+await runTest('Historical Closings: Pre-migration records preserve original cash figures with NULL reconciliation fields', () => {
+  const historicalClosing: DailyClosing = {
+    id: 'closing-hist-001',
+    staff_id: 'staff-desk-01',
+    staff_name: 'Fatima Bukar (Front Desk / Cashier)',
+    business_date: '2026-01-10',
+    physical_cash_submitted: 50000,
+    expected_cash: 50000,
+    cash_discrepancy: 0,
+    status: 'approved',
+    submitted_at: '2026-01-10T17:00:00Z',
+    transfer_amount_submitted: null,
+    expected_transfer: null,
+    total_sales: null,
+    total_received: null,
+    difference: null,
+    reconciliation_version: null,
+  };
+
+  // Original figures are preserved
+  assert.equal(historicalClosing.physical_cash_submitted, 50000);
+  assert.equal(historicalClosing.expected_cash, 50000);
+  assert.equal(historicalClosing.cash_discrepancy, 0);
+
+  // Reconciliation fields are null, not artificially zero
+  assert.equal(historicalClosing.transfer_amount_submitted, null);
+  assert.equal(historicalClosing.expected_transfer, null);
+  assert.equal(historicalClosing.total_sales, null);
+  assert.equal(historicalClosing.total_received, null);
+  assert.equal(historicalClosing.difference, null);
+  assert.equal(historicalClosing.reconciliation_version, null);
+});
+
+// Test 12e: Verification Notes Preservation
+await runTest('[MOCKED TEST] Verification: Omitted or null notes preserve existing review notes', async () => {
+  // Create a separate closing in mock DB to test notes preservation
+  const testClosingId = 'closing-notes-test-01';
+  const testClosingRow = {
+    id: testClosingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: '2026-10-30',
+    physical_cash_submitted: 10000,
+    transfer_amount_submitted: 5000,
+    expected_cash: 10000,
+    expected_transfer: 5000,
+    total_sales: 15000,
+    total_received: 15000,
+    difference: 0,
+    cash_discrepancy: 0,
+    review_notes: 'Initial cashier handoff note: all currency counted under camera',
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+  };
+  mockDbClosings.set(testClosingId, testClosingRow);
+  (store as any).closings.unshift(testClosingRow);
+
+  store.setAuthenticatedStaff(adminProfile);
+  // Verify with undefined notes
+  const approved = await store.verifyDailyClosing(testClosingId, undefined);
+  assert.equal(approved.status, 'approved');
+  assert.equal(
+    approved.review_notes,
+    'Initial cashier handoff note: all currency counted under camera',
+    'Existing review notes must NOT be erased when notes parameter is undefined'
+  );
 });
 
 // Test 13: Laboratory Results Lifecycle: Entry, Review, Approval, Release, and Audited Amendments

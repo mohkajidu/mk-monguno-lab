@@ -24,12 +24,20 @@ import {
   cancelLabPayment as rpcCancelLabPayment,
   verifyTransferGateway as rpcVerifyTransferGateway,
   submitDailyClosing as rpcSubmitDailyClosing,
+  verifyDailyClosing as rpcVerifyDailyClosing,
   applyClosingCorrection as rpcApplyClosingCorrection,
   amendReleasedResult as rpcAmendReleasedResult,
   isReady as isSupabaseReady,
 } from './dataAccess.ts';
 import { supabase, isSupabaseConfigured } from './supabase.ts';
-import { sumMoney, calculateCashDiscrepancy, getBusinessDate } from './calculations.ts';
+import {
+  sumMoney,
+  subtractMoney,
+  calculateCashDiscrepancy,
+  getBusinessDate,
+  calculateExpectedCash,
+  calculateExpectedTransfer,
+} from './calculations.ts';
 
 // Local storage keys
 const STORAGE_KEYS = {
@@ -669,7 +677,7 @@ class Store {
   public async recordPayment(
     visitId: string,
     amount: number,
-    paymentMethod: 'Cash' | 'Transfer',
+    paymentMethod: 'Cash' | 'Transfer' | 'Bank Transfer',
     notes?: string
   ): Promise<Payment> {
     if (!this.currentStaff) throw new Error('Unauthenticated staff.');
@@ -721,7 +729,7 @@ class Store {
     this.payments.unshift(payRow as Payment);
 
     // If Transfer, refresh transfer_verifications
-    if (paymentMethod === 'Transfer') {
+    if (paymentMethod === 'Transfer' || paymentMethod === 'Bank Transfer') {
       const { data: tvRows } = await supabase
         .from('transfer_verifications')
         .select('*')
@@ -948,10 +956,16 @@ class Store {
    * expected_cash server-side, and enforces the no-duplicate-closing constraint.
    * Falls back to a local-only path only when Supabase is not configured.
    */
-  public async submitDailyClosing(physicalCashSubmitted: number): Promise<DailyClosing> {
+  public async submitDailyClosing(
+    physicalCashSubmitted: number,
+    actualTransferSubmitted: number = 0
+  ): Promise<DailyClosing> {
     if (!this.currentStaff) throw new Error('Unauthenticated staff.');
     if (physicalCashSubmitted < 0 || isNaN(physicalCashSubmitted)) {
       throw new Error('Physical cash amount cannot be negative or invalid.');
+    }
+    if (actualTransferSubmitted < 0 || isNaN(actualTransferSubmitted)) {
+      throw new Error('Actual transfer amount cannot be negative or invalid.');
     }
 
     const businessDate = getBusinessDate(this.settings.business_day_cutoff_hour);
@@ -970,6 +984,7 @@ class Store {
       this.currentStaff.id,
       physicalCashSubmitted,
       businessDate,
+      actualTransferSubmitted
     );
     if (result.error) throw result.error;
     const closingId = result.data as string;
@@ -981,7 +996,24 @@ class Store {
       .eq('id', closingId)
       .single();
     if (refreshErr) throw new Error(`Closing submitted (ID: ${closingId}) but refresh failed: ${refreshErr.message}`);
-    const closingRecord = closingRow as DailyClosing;
+
+    const recordedCash = calculateExpectedCash(this.payments, this.currentStaff.id, businessDate);
+    const recordedTransfer = calculateExpectedTransfer(this.payments, this.currentStaff.id, businessDate);
+    const computedTotalSales = sumMoney(recordedCash, recordedTransfer);
+    const computedTotalReceived = sumMoney(physicalCashSubmitted, actualTransferSubmitted);
+    const computedDifference = subtractMoney(computedTotalReceived, computedTotalSales);
+
+    const closingRecord: DailyClosing = {
+      ...(closingRow as DailyClosing),
+      transfer_amount_submitted: (closingRow as any)?.transfer_amount_submitted ?? actualTransferSubmitted,
+      expected_cash: (closingRow as any)?.expected_cash ?? recordedCash,
+      expected_transfer: (closingRow as any)?.expected_transfer ?? recordedTransfer,
+      total_sales: (closingRow as any)?.total_sales ?? computedTotalSales,
+      total_received: (closingRow as any)?.total_received ?? computedTotalReceived,
+      difference: (closingRow as any)?.difference ?? computedDifference,
+      reconciliation_version: (closingRow as any)?.reconciliation_version ?? 2,
+    };
+
     this.closings = this.closings.filter((c) => c.id !== closingId);
     this.closings.unshift(closingRecord);
     this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
@@ -989,9 +1021,60 @@ class Store {
       staff_id: this.currentStaff.id,
       business_date: businessDate,
       physical_cash_submitted: physicalCashSubmitted,
+      transfer_amount_submitted: actualTransferSubmitted,
+      total_sales: computedTotalSales,
+      total_received: computedTotalReceived,
+      difference: computedDifference,
     });
     this.notify();
     return closingRecord;
+  }
+
+  /**
+   * Verify and approve a staff member's daily closing (superuser only).
+   */
+  public async verifyDailyClosing(
+    closingId: string,
+    notes?: string
+  ): Promise<DailyClosing> {
+    if (!this.currentStaff || this.currentStaff.role !== 'superuser') {
+      throw new Error('Unauthorized: Only a superuser can verify daily closings.');
+    }
+    const idx = this.closings.findIndex((c) => c.id === closingId);
+    if (idx === -1) throw new Error('Daily closing record not found.');
+    if (this.closings[idx].status === 'approved') {
+      throw new Error('Daily closing has already been verified and approved.');
+    }
+
+    if (!isSupabaseReady() || !supabase) {
+      throw new Error('Supabase client is not configured or authenticated. Closing verification requires an authoritative database connection.');
+    }
+
+    const result = await rpcVerifyDailyClosing(closingId, notes);
+    if (result.error) throw result.error;
+
+    // Refresh from DB
+    const { data: closingRow } = await supabase.from('daily_closings').select('*').eq('id', closingId).single();
+    if (closingRow) {
+      this.closings[idx] = closingRow as DailyClosing;
+    } else {
+      this.closings[idx] = {
+        ...this.closings[idx],
+        status: 'approved',
+        reviewed_by: this.currentStaff.id,
+        reviewer_name: this.currentStaff.full_name,
+        reviewed_at: new Date().toISOString(),
+        review_notes: (notes !== undefined && notes !== null && notes.trim() !== '') ? notes : this.closings[idx].review_notes,
+      };
+    }
+    this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
+    this.logAudit('VERIFY_DAILY_CLOSING', 'daily_closings', closingId, undefined, {
+      reviewed_by: this.currentStaff.id,
+      reviewer_name: this.currentStaff.full_name,
+      notes: notes,
+    });
+    this.notify();
+    return this.closings[idx];
   }
 
   /**

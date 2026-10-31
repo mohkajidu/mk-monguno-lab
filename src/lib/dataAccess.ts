@@ -330,7 +330,7 @@ export async function createVisitWithOrders(
 export async function recordLabPayment(
   visitId: string,
   amount: number,
-  paymentMethod: 'Cash' | 'Transfer',
+  paymentMethod: 'Cash' | 'Transfer' | 'Bank Transfer',
   receiptNumber: string,
   businessDate: string,   // ISO date string YYYY-MM-DD — required by SQL
   notes?: string,
@@ -441,12 +441,13 @@ export async function verifyTransferGateway(
 /**
  * Submit a daily closing.
  * SQL signature: submit_daily_closing(p_staff_id uuid, p_physical_cash numeric,
- *   p_business_date date) RETURNS uuid
+ *   p_business_date date, p_actual_transfer numeric DEFAULT 0) RETURNS uuid
  */
 export async function submitDailyClosing(
   staffId: string,
   physicalCash: number,
   businessDate: string, // ISO date YYYY-MM-DD — required by SQL
+  actualTransfer: number = 0,
 ): Promise<RpcResult<string>> {
   const client = getClient();
   await assertAuthenticated();
@@ -454,12 +455,34 @@ export async function submitDailyClosing(
     p_staff_id: staffId,
     p_physical_cash: physicalCash,
     p_business_date: businessDate,
+    p_actual_transfer: actualTransfer,
   });
   if (error) {
     return { data: null, error: new Error('Daily closing failed: ' + error.message) }; 
   }
   return { data: data as unknown as string, error: null };
 }
+
+/**
+ * Superuser verification of a submitted daily closing.
+ * SQL signature: verify_daily_closing(p_closing_id uuid, p_notes text DEFAULT NULL) RETURNS void
+ */
+export async function verifyDailyClosing(
+  closingId: string,
+  notes?: string,
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { error } = await client.rpc('verify_daily_closing', {
+    p_closing_id: closingId,
+    p_notes: (notes !== undefined && notes !== null && notes.trim() !== '') ? notes.trim() : null,
+  });
+  if (error) {
+    return { data: null, error: new Error('Closing verification failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
 
 /**
  * Apply a correction to a previously submitted closing (superuser only).

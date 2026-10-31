@@ -74,7 +74,11 @@ export const SuperuserDashboard: React.FC = () => {
   );
 
   const totalCash = sumMoney(...rangePayments.filter((p) => p.payment_method === 'Cash').map((p) => p.amount));
-  const totalTransfers = sumMoney(...rangePayments.filter((p) => p.payment_method === 'Transfer').map((p) => p.amount));
+  const totalTransfers = sumMoney(
+    ...rangePayments
+      .filter((p) => p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer')
+      .map((p) => p.amount)
+  );
   const totalRevenue = sumMoney(totalCash, totalTransfers);
   const pendingTransfers = transferQueue.filter((t) => t.status === 'pending').length;
   const verifiedTransfers = transferQueue.filter((t) => t.status === 'verified').length;
@@ -86,7 +90,11 @@ export const SuperuserDashboard: React.FC = () => {
   const staffBreakdown = staffList.map((s) => {
     const staffPayments = rangePayments.filter((p) => p.receiving_staff_id === s.id);
     const cash = sumMoney(...staffPayments.filter((p) => p.payment_method === 'Cash').map((p) => p.amount));
-    const transfers = sumMoney(...staffPayments.filter((p) => p.payment_method === 'Transfer').map((p) => p.amount));
+    const transfers = sumMoney(
+      ...staffPayments
+        .filter((p) => p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer')
+        .map((p) => p.amount)
+    );
     const todayClosing = closings.find((c) => c.staff_id === s.id && c.business_date === todayDate);
     return { staff: s, cash, transfers, total: sumMoney(cash, transfers), todayClosing };
   }).filter((row) => row.total > 0 || row.todayClosing);

@@ -69,7 +69,10 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
       p.receipt_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.patient?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.patient?.patient_number.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesMethod = methodFilter === 'all' || p.payment_method === methodFilter;
+    const matchesMethod =
+      methodFilter === 'all' ||
+      p.payment_method === methodFilter ||
+      (methodFilter === 'Transfer' && p.payment_method === 'Bank Transfer');
     return matchesSearch && matchesMethod;
   });
 
@@ -365,7 +368,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                     <td style={{ fontSize: '0.82rem' }}>{p.business_date}</td>
                     {isSuperuser && (
                       <td>
-                        {p.payment_method === 'Transfer' ? (
+                        {p.payment_method === 'Transfer' || p.payment_method === 'Bank Transfer' ? (
                           p.transfer_verification?.status === 'verified' ? (
                             <span className="badge badge-success">
                               <CheckCircle2 size={12} /> Bank Confirmed

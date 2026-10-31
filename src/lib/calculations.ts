@@ -75,6 +75,58 @@ export function calculateCashDiscrepancy(physicalSubmitted: number, expectedCash
 }
 
 /**
+ * Total Received Calculation Rule:
+ * Total Received = Cash + Transfer
+ */
+export function calculateTotalReceived(cash: number, transfer: number): number {
+  return sumMoney(cash, transfer);
+}
+
+/**
+ * Difference Calculation Rule:
+ * Difference = Total Received - Total Sales
+ * A negative difference represents a shortage (received < sales).
+ * A positive difference represents a surplus (received > sales).
+ * Exactly 0 means balanced.
+ */
+export function calculateClosingDifference(totalReceived: number, totalSales: number): number {
+  return subtractMoney(totalReceived, totalSales);
+}
+
+/**
+ * Total Sales: sum of expected cash and expected transfer sales
+ */
+export function calculateTotalSales(expectedCash: number, expectedTransfer: number): number {
+  return sumMoney(expectedCash, expectedTransfer);
+}
+
+/**
+ * Expected Transfer Calculation Rule for a Staff Member on a Business Day:
+ * = Sum of all non-cancelled payments received by this staff member on this business date where payment_method = 'Bank Transfer' (or legacy 'Transfer').
+ */
+export function calculateExpectedTransfer(
+  payments: Array<{
+    amount: number;
+    payment_method: string;
+    receiving_staff_id: string;
+    business_date: string;
+    is_cancelled?: boolean;
+  }>,
+  staffId: string,
+  businessDate: string
+): number {
+  const eligibleTransfers = payments.filter(
+    (p) =>
+      p.receiving_staff_id === staffId &&
+      p.business_date === businessDate &&
+      (p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer') &&
+      !p.is_cancelled
+  );
+
+  return sumMoney(...eligibleTransfers.map((p) => p.amount));
+}
+
+/**
  * Get current business date according to laboratory cutoff hour (default 0 / midnight).
  */
 export function getBusinessDate(cutoffHour = 0): string {
