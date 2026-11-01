@@ -143,6 +143,10 @@ export interface AdminCreateStaffResult {
     temporary_password?: string;
     auto_generated?: boolean;
   };
+  // Optional backward-compatibility fields for test fixtures
+  staff?: StaffProfile;
+  auth_user_id?: string;
+  temporary_password?: string;
 }
 
 /**

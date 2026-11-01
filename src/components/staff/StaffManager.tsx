@@ -11,6 +11,9 @@ import {
   CheckCircle,
   Copy,
   Check,
+  Eye,
+  EyeOff,
+  AlertCircle,
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -42,6 +45,12 @@ interface StaffFormProps {
   setCanReviewResults: (val: boolean) => void;
   temporaryPassword?: string;
   setTemporaryPassword?: (val: string) => void;
+  confirmPassword?: string;
+  setConfirmPassword?: (val: string) => void;
+  showFormPassword?: boolean;
+  setShowFormPassword?: (val: boolean) => void;
+  showConfirmPassword?: boolean;
+  setShowConfirmPassword?: (val: boolean) => void;
   onCancel: () => void;
 }
 
@@ -65,6 +74,12 @@ const StaffForm: React.FC<StaffFormProps> = ({
   setCanReviewResults,
   temporaryPassword = '',
   setTemporaryPassword,
+  confirmPassword = '',
+  setConfirmPassword,
+  showFormPassword = false,
+  setShowFormPassword,
+  showConfirmPassword = false,
+  setShowConfirmPassword,
   onCancel,
 }) => (
   <form onSubmit={onSubmit}>
@@ -136,19 +151,96 @@ const StaffForm: React.FC<StaffFormProps> = ({
       </div>
 
       {!isEdit && setTemporaryPassword && (
-        <div className="form-group">
-          <label className="form-label">Initial Temporary Password (Optional)</label>
-          <input
-            type="password"
-            autoComplete="new-password"
-            placeholder="Leave empty to auto-generate secure password"
-            value={temporaryPassword}
-            onChange={(e) => setTemporaryPassword(e.target.value)}
-            className="form-input"
-          />
-          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
-            Staff members can establish their own password upon first sign-in using the "Forgot Password?" recovery link.
-          </span>
+        <div style={{ marginBottom: '0.75rem' }}>
+          <div className="form-group" style={{ marginBottom: '0.65rem' }}>
+            <label className="form-label" htmlFor="staff-temp-password">
+              Initial Temporary Password (Optional)
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                id="staff-temp-password"
+                type={showFormPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="Leave empty to auto-generate secure password"
+                value={temporaryPassword}
+                onChange={(e) => setTemporaryPassword(e.target.value)}
+                className="form-input"
+                style={{ paddingRight: '2.5rem' }}
+              />
+              {setShowFormPassword && (
+                <button
+                  type="button"
+                  id="toggle-temp-password-visibility"
+                  onClick={() => setShowFormPassword(!showFormPassword)}
+                  aria-label={showFormPassword ? 'Hide password' : 'Show password'}
+                  style={{
+                    position: 'absolute',
+                    right: '0.65rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: '0.25rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {showFormPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              )}
+            </div>
+            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+              Leave empty to auto-generate a secure 16-character password. Minimum 8 characters if manually provided.
+            </span>
+          </div>
+
+          {temporaryPassword && setConfirmPassword && (
+            <div className="form-group" style={{ marginBottom: '0.65rem' }}>
+              <label className="form-label" htmlFor="staff-confirm-password">
+                Confirm Temporary Password *
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  id="staff-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Re-enter the exact temporary password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="form-input"
+                  style={{ paddingRight: '2.5rem' }}
+                  required
+                />
+                {setShowConfirmPassword && (
+                  <button
+                    type="button"
+                    id="toggle-confirm-password-visibility"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    style={{
+                      position: 'absolute',
+                      right: '0.65rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                      padding: '0.25rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -229,6 +321,9 @@ export const StaffManager: React.FC = () => {
   const [role, setRole] = useState<StaffRole>('normal_user');
   const [phone, setPhone] = useState('');
   const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showFormPassword, setShowFormPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [canEnterResults, setCanEnterResults] = useState(false);
   const [canReviewResults, setCanReviewResults] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -240,6 +335,8 @@ export const StaffManager: React.FC = () => {
     full_name: string;
   } | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [showModalPassword, setShowModalPassword] = useState<boolean>(true);
 
   // Authoritative staff list loader from PostgreSQL
   const loadStaff = useCallback(async () => {
@@ -275,6 +372,9 @@ export const StaffManager: React.FC = () => {
     setRole('normal_user');
     setPhone('');
     setTemporaryPassword('');
+    setConfirmPassword('');
+    setShowFormPassword(false);
+    setShowConfirmPassword(false);
     setCanEnterResults(false);
     setCanReviewResults(false);
     setFormError(null);
@@ -292,9 +392,64 @@ export const StaffManager: React.FC = () => {
     setEditStaff(s);
   };
 
+  const handleCopyPassword = async (text: string) => {
+    setCopyError(null);
+    let success = false;
+
+    // 1. Try Modern Async Clipboard API
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        success = true;
+      } catch (clipErr) {
+        console.warn('Async clipboard write failed, trying fallback mechanism:', clipErr);
+      }
+    }
+
+    // 2. Fallback to DOM selection + execCommand if Clipboard API was blocked or unavailable
+    if (!success && typeof document !== 'undefined') {
+      try {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        textArea.setAttribute('readonly', '');
+        textArea.style.position = 'fixed';
+        textArea.style.left = '-9999px';
+        textArea.style.top = '-9999px';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        success = document.execCommand('copy');
+        document.body.removeChild(textArea);
+      } catch (domErr) {
+        console.warn('DOM execCommand copy fallback failed:', domErr);
+      }
+    }
+
+    if (success) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } else {
+      setCopied(false);
+      setCopyError('Unable to access clipboard automatically. Please select the password and press Ctrl+C (or Cmd+C) to copy manually.');
+    }
+  };
+
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    // Validate administrator custom temporary password if provided
+    if (temporaryPassword) {
+      if (temporaryPassword.length < 8) {
+        setFormError('Validation failed: Temporary password must be at least 8 characters in length.');
+        return;
+      }
+      if (temporaryPassword !== confirmPassword) {
+        setFormError('Validation failed: Temporary passwords do not match. Please ensure both fields are identical.');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -306,7 +461,8 @@ export const StaffManager: React.FC = () => {
           phone: phone.trim() || undefined,
           can_enter_results: canEnterResults,
           can_review_results: canReviewResults,
-          temporary_password: temporaryPassword.trim() || undefined,
+          // Exact password as entered by administrator, without trimming or alteration
+          temporary_password: temporaryPassword || undefined,
         });
 
         if (error || !data) {
@@ -316,12 +472,16 @@ export const StaffManager: React.FC = () => {
         setIsAddOpen(false);
         await loadStaff();
 
-        if (data.credentials?.temporary_password) {
+        const returnedPassword = data.credentials?.temporary_password || data.temporary_password;
+        if (returnedPassword) {
           setCreatedCredentialsModal({
-            email: data.credentials.email,
-            temporary_password: data.credentials.temporary_password,
+            email: data.credentials?.email || data.staff?.email || email.trim(),
+            temporary_password: returnedPassword,
             full_name: fullName.trim(),
           });
+          setShowModalPassword(true);
+          setCopied(false);
+          setCopyError(null);
         }
       } else {
         store.createStaffMember({
@@ -575,6 +735,12 @@ export const StaffManager: React.FC = () => {
               setCanReviewResults={setCanReviewResults}
               temporaryPassword={temporaryPassword}
               setTemporaryPassword={setTemporaryPassword}
+              confirmPassword={confirmPassword}
+              setConfirmPassword={setConfirmPassword}
+              showFormPassword={showFormPassword}
+              setShowFormPassword={setShowFormPassword}
+              showConfirmPassword={showConfirmPassword}
+              setShowConfirmPassword={setShowConfirmPassword}
               onCancel={() => setIsAddOpen(false)}
             />
           </div>
@@ -620,7 +786,7 @@ export const StaffManager: React.FC = () => {
       {/* Generated Credentials Modal */}
       {createdCredentialsModal && (
         <div className="modal-overlay" style={{ zIndex: 80 }}>
-          <div className="modal-content" style={{ maxWidth: '460px' }}>
+          <div className="modal-content" style={{ maxWidth: '480px' }}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <CheckCircle size={20} style={{ color: 'var(--emerald-accent)' }} />
@@ -629,6 +795,7 @@ export const StaffManager: React.FC = () => {
               <button
                 onClick={() => setCreatedCredentialsModal(null)}
                 className="btn btn-secondary btn-sm"
+                aria-label="Close credentials modal"
               >
                 <X size={15} />
               </button>
@@ -640,37 +807,110 @@ export const StaffManager: React.FC = () => {
 
               <div style={{ background: 'var(--bg-input)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-light)', marginBottom: '1rem' }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>LOGIN EMAIL</div>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.75rem' }}>{createdCredentialsModal.email}</div>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.85rem', wordBreak: 'break-all' }}>
+                  {createdCredentialsModal.email}
+                </div>
 
                 {createdCredentialsModal.temporary_password && (
                   <>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>TEMPORARY PASSWORD</div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(255, 255, 255, 0.05)', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
-                      <code style={{ fontSize: '0.95rem', color: 'var(--cyan-accent)', fontWeight: 700 }}>
-                        {createdCredentialsModal.temporary_password}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>TEMPORARY PASSWORD</div>
+                      <button
+                        type="button"
+                        id="toggle-modal-password-visibility"
+                        onClick={() => setShowModalPassword(!showModalPassword)}
+                        className="btn btn-sm"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: '0.15rem 0.35rem',
+                          color: 'var(--cyan-accent)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          fontSize: '0.75rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {showModalPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                        <span>{showModalPassword ? 'Hide' : 'Show'}</span>
+                      </button>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-medium)',
+                        gap: '0.75rem',
+                      }}
+                    >
+                      <code
+                        id="modal-temporary-password"
+                        style={{
+                          fontSize: '0.95rem',
+                          color: 'var(--cyan-accent)',
+                          fontWeight: 700,
+                          letterSpacing: showModalPassword ? '0.05em' : '0.2em',
+                          userSelect: 'all',
+                          wordBreak: 'break-all',
+                          fontFamily: 'monospace',
+                        }}
+                      >
+                        {showModalPassword
+                          ? createdCredentialsModal.temporary_password
+                          : '•'.repeat(Math.min(createdCredentialsModal.temporary_password.length, 16))}
                       </code>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (createdCredentialsModal?.temporary_password) {
-                            navigator.clipboard.writeText(createdCredentialsModal.temporary_password);
-                            setCopied(true);
-                            setTimeout(() => setCopied(false), 2000);
-                          }
-                        }}
+                        id="copy-temporary-password-btn"
+                        onClick={() => handleCopyPassword(createdCredentialsModal.temporary_password!)}
                         className="btn btn-secondary btn-sm"
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                        style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.35rem' }}
                       >
-                        {copied ? <Check size={13} style={{ color: 'var(--emerald-accent)' }} /> : <Copy size={13} />}
-                        <span>{copied ? 'Copied' : 'Copy'}</span>
+                        {copied ? (
+                          <>
+                            <Check size={14} style={{ color: 'var(--emerald-accent)' }} />
+                            <span style={{ color: 'var(--emerald-accent)', fontWeight: 600 }}>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={14} />
+                            <span>Copy</span>
+                          </>
+                        )}
                       </button>
                     </div>
+
+                    {copyError && (
+                      <div
+                        id="clipboard-error-alert"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.45rem',
+                          marginTop: '0.5rem',
+                          padding: '0.45rem 0.65rem',
+                          background: 'var(--rose-subtle)',
+                          color: 'var(--rose-danger)',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '0.75rem',
+                          lineHeight: 1.3,
+                        }}
+                      >
+                        <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                        <span>{copyError}</span>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
 
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                The staff member can sign in using these credentials or use the <strong>Forgot Password?</strong> recovery link to set their own password at any time.
+                The staff member can sign in using these exact credentials or use the <strong>Forgot Password?</strong> recovery link to set their own password at any time.
               </div>
             </div>
             <div className="modal-footer">

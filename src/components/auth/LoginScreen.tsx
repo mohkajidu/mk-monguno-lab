@@ -10,6 +10,8 @@ import {
   CheckCircle,
   KeyRound,
   X,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   signIn,
@@ -28,6 +30,7 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -315,7 +318,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               />
               <input
                 id="auth-password-input"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -323,7 +326,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 required
                 style={{
                   width: '100%',
-                  padding: '0.65rem 0.85rem 0.65rem 2.5rem',
+                  padding: '0.65rem 2.5rem 0.65rem 2.5rem',
                   fontSize: '0.88rem',
                   borderRadius: 'var(--radius-sm)',
                   border: '1px solid var(--border-medium)',
@@ -332,6 +335,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                   boxSizing: 'border-box',
                 }}
               />
+              <button
+                type="button"
+                id="toggle-login-password-visibility"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: '0.85rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '0.2rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.45rem' }}>
               <button
