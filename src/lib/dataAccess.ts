@@ -266,6 +266,7 @@ export interface RegisterPatientParams {
   gender?: string;
   dateOfBirth?: string | null;
   ageYears?: number | null;
+  ageCategory?: 'Adult' | 'Child' | null;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
@@ -285,6 +286,7 @@ export async function registerPatient(params: RegisterPatientParams): Promise<Rp
     p_email: params.email ?? null,
     p_address: params.address ?? null,
     p_emergency_contact: params.emergencyContact ?? null,
+    p_age_category: params.ageCategory ?? null,
   });
   if (error) {
     return { data: null, error: new Error('Patient registration failed: ' + error.message) };

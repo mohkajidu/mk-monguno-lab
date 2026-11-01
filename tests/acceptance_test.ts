@@ -539,10 +539,20 @@ const createMockSupabase = () => ({
               mockDbStaffProfiles.set(val, updated);
               return { data: updated, error: null };
             }
-            return { data: null, error: { message: 'Not found' } };
+            return { data: null, error: null };
           },
         }),
+        // Fire-and-forget .then() used by store.ts Supabase sync calls (lab_tests, patients, etc.)
+        then: (resolve: (v: any) => void) => {
+          resolve({ data: null, error: null });
+        },
       }),
+    }),
+    // insert() used by store.ts createLabTest Supabase sync
+    insert: (_rows: any) => ({
+      then: (resolve: (v: any) => void) => {
+        resolve({ data: null, error: null });
+      },
     }),
   }),
 });

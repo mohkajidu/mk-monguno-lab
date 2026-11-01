@@ -474,8 +474,21 @@ body {
     background: #ffffff !important;
     color: #000000 !important;
   }
-  .no-print, .app-header, .nav-tabs, .btn, .modal-overlay {
+  .no-print, .app-header, .nav-tabs, .btn, .modal-header, .modal-footer {
     display: none !important;
+  }
+  .modal-overlay {
+    position: static !important;
+    background: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .modal-content {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    background: #ffffff !important;
   }
   .print-only {
     display: block !important;

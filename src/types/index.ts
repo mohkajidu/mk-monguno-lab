@@ -39,6 +39,7 @@ export interface Patient {
   full_name: string;
   date_of_birth?: string;
   age_years?: number;
+  age_category?: 'Adult' | 'Child';
   gender: GenderType;
   phone?: string;
   email?: string;

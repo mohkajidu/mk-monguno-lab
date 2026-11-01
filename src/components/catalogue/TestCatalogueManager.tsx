@@ -6,6 +6,7 @@ import {
   History,
   Power,
   X,
+  Edit2,
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import type { LabTest, ResultFormat } from '../../types';
@@ -34,6 +35,18 @@ export const TestCatalogueManager: React.FC = () => {
   const [referenceRange, setReferenceRange] = useState('');
   const [unit, setUnit] = useState('');
   const [addTestError, setAddTestError] = useState<string | null>(null);
+
+  // Edit Test Modal State (Superuser Only)
+  const [editModalTest, setEditModalTest] = useState<LabTest | null>(null);
+  const [editCode, setEditCode] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState('General');
+  const [editPrice, setEditPrice] = useState('');
+  const [editSampleType, setEditSampleType] = useState('Whole Blood');
+  const [editResultFormat, setEditResultFormat] = useState<ResultFormat>('qualitative');
+  const [editRefRange, setEditRefRange] = useState('');
+  const [editUnit, setEditUnit] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Price History Drawer
   const [historyTest, setHistoryTest] = useState<LabTest | null>(null);
@@ -119,6 +132,54 @@ export const TestCatalogueManager: React.FC = () => {
       setPriceEditTest(null);
     } catch (err: unknown) {
       setPriceEditError(err instanceof Error ? err.message : 'Price update failed.');
+    }
+  };
+
+  const handleOpenEditModal = (test: LabTest) => {
+    setEditModalTest(test);
+    setEditCode(test.code);
+    setEditName(test.name);
+    setEditCategory(test.category);
+    setEditPrice(String(test.current_price));
+    setEditSampleType(test.sample_type || 'Whole Blood');
+    setEditResultFormat(test.result_format);
+    setEditRefRange(test.reference_range || '');
+    setEditUnit(test.unit || '');
+    setEditError(null);
+  };
+
+  const handleSaveEditModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModalTest) return;
+
+    const price = parseFloat(editPrice);
+    if (isNaN(price) || price < 0) {
+      setEditError('Price must be a valid non-negative number.');
+      return;
+    }
+    if (!editName.trim()) {
+      setEditError('Test name is required.');
+      return;
+    }
+    if (!editCode.trim()) {
+      setEditError('Test code is required.');
+      return;
+    }
+
+    try {
+      store.updateLabTest(editModalTest.id, {
+        code: editCode.trim().toUpperCase(),
+        name: editName.trim(),
+        category: editCategory.trim() || 'General',
+        current_price: price,
+        sample_type: editSampleType.trim() || undefined,
+        result_format: editResultFormat,
+        reference_range: editRefRange.trim() || undefined,
+        unit: editUnit.trim() || undefined,
+      });
+      setEditModalTest(null);
+    } catch (err: unknown) {
+      setEditError(err instanceof Error ? err.message : 'Failed to update test.');
     }
   };
 
@@ -271,12 +332,20 @@ export const TestCatalogueManager: React.FC = () => {
                       <td>
                         <div style={{ display: 'flex', gap: '0.4rem' }}>
                           <button
+                            onClick={() => handleOpenEditModal(t)}
+                            className="btn btn-secondary btn-sm"
+                            title="Edit Test Details (Name, Format, Range, Price)"
+                          >
+                            <Edit2 size={13} />
+                            <span>Edit</span>
+                          </button>
+                          <button
                             onClick={() => handleOpenPriceModal(t)}
                             className="btn btn-secondary btn-sm"
                             title="Update Price with Audit Log"
                           >
                             <DollarSign size={13} />
-                            <span>Edit Price</span>
+                            <span>Price</span>
                           </button>
                           <button
                             onClick={() => setHistoryTest(t)}
@@ -438,6 +507,145 @@ export const TestCatalogueManager: React.FC = () => {
                 </button>
                 <button type="submit" className="btn btn-primary">
                   Save to Catalogue
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Test Details Modal (Superuser Only) */}
+      {editModalTest && (
+        <div className="modal-overlay" onClick={() => setEditModalTest(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 700 }}>
+                Edit Laboratory Test — {editModalTest.code}
+              </h3>
+              <button onClick={() => setEditModalTest(null)} className="btn btn-secondary btn-sm">
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditModal}>
+              <div className="modal-body">
+                {editError && (
+                  <div
+                    style={{
+                      padding: '0.65rem',
+                      background: 'var(--rose-subtle)',
+                      color: 'var(--rose-danger)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '0.85rem',
+                      marginBottom: '1rem',
+                    }}
+                  >
+                    {editError}
+                  </div>
+                )}
+
+                <div className="grid-responsive-2">
+                  <div className="form-group">
+                    <label className="form-label">Test Code *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editCode}
+                      onChange={(e) => setEditCode(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Test Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid-responsive-2">
+                  <div className="form-group">
+                    <label className="form-label">Category *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Catalogue Price ({settings.currency_symbol}) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={editPrice}
+                      onChange={(e) => setEditPrice(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid-responsive-2">
+                  <div className="form-group">
+                    <label className="form-label">Sample Type</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Whole Blood, Serum, Urine"
+                      value={editSampleType}
+                      onChange={(e) => setEditSampleType(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Result Format *</label>
+                    <select
+                      value={editResultFormat}
+                      onChange={(e) => setEditResultFormat(e.target.value as ResultFormat)}
+                      className="form-select"
+                    >
+                      <option value="qualitative">Qualitative (Positive/Negative/Reactive)</option>
+                      <option value="numeric">Numeric (Measured value with unit)</option>
+                      <option value="descriptive">Descriptive (Text observations)</option>
+                      <option value="multivalue">Multi-parameter (Differential panel)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid-responsive-2">
+                  <div className="form-group">
+                    <label className="form-label">Clinical Reference Range</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 4.0 - 11.0, Negative"
+                      value={editRefRange}
+                      onChange={(e) => setEditRefRange(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Unit of Measure</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. x10^9/L, mg/dL"
+                      value={editUnit}
+                      onChange={(e) => setEditUnit(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setEditModalTest(null)} className="btn btn-secondary">
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Update Test Details
                 </button>
               </div>
             </form>

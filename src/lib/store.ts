@@ -249,6 +249,9 @@ class Store {
       this.removeItem(STORAGE_KEYS.CURRENT_USER);
     }
     this.notify();
+    if (staff) {
+      this.syncLabTestsFromSupabase();
+    }
   }
 
   public setCurrentStaff(staffId: string) {
@@ -434,6 +437,7 @@ class Store {
       gender: data.gender,
       dateOfBirth: data.date_of_birth ?? null,
       ageYears: data.age_years ?? null,
+      ageCategory: data.age_category ?? null,
       phone: data.phone ?? null,
       email: data.email ?? null,
       address: data.address ?? null,
@@ -454,6 +458,7 @@ class Store {
     this.logAudit('REGISTER_PATIENT', 'patients', insertedPatient.id, undefined, {
       patient_number: insertedPatient.patient_number,
       full_name: insertedPatient.full_name,
+      age_category: insertedPatient.age_category,
     });
     this.notify();
     return insertedPatient;
@@ -462,6 +467,9 @@ class Store {
 
 
   public updatePatient(id: string, updates: Partial<Patient>): Patient {
+    if (this.currentStaff?.role !== 'superuser') {
+      throw new Error('Unauthorized: Only superusers can edit existing patient records.');
+    }
     const idx = this.patients.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Patient not found.');
 
@@ -480,10 +488,66 @@ class Store {
     this.setItem(STORAGE_KEYS.PATIENTS, this.patients);
     this.logAudit('UPDATE_PATIENT', 'patients', id, old as unknown as Record<string, unknown>, updates as unknown as Record<string, unknown>);
     this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      const payload: Record<string, unknown> = {
+        updated_at: updated.updated_at,
+      };
+      if (updates.full_name !== undefined) payload.full_name = updates.full_name;
+      if (updates.gender !== undefined) payload.gender = updates.gender;
+      if (updates.date_of_birth !== undefined) payload.date_of_birth = updates.date_of_birth;
+      if (updates.age_years !== undefined) payload.age_years = updates.age_years;
+      if (updates.age_category !== undefined) payload.age_category = updates.age_category;
+      if (updates.phone !== undefined) payload.phone = updates.phone;
+      if (updates.email !== undefined) payload.email = updates.email;
+      if (updates.address !== undefined) payload.address = updates.address;
+      if (updates.emergency_contact !== undefined) payload.emergency_contact = updates.emergency_contact;
+
+      supabase
+        .from('patients')
+        .update(payload)
+        .eq('id', id)
+        .then(({ error }) => {
+          if (error) console.error('Failed to sync updated patient to Supabase:', error);
+        });
+    }
+
     return updated;
   }
 
   // --- Laboratory Test Catalogue ---
+  public async syncLabTestsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const { data, error } = await supabase.from('lab_tests').select('*').order('name');
+      if (error) {
+        console.error('Failed to sync lab tests from Supabase:', error);
+        return;
+      }
+      if (data && data.length > 0) {
+        this.tests = data.map((t: Record<string, unknown>) => ({
+          id: String(t.id),
+          code: String(t.code),
+          name: String(t.name),
+          category: String(t.category || 'General'),
+          current_price: Number(t.current_price) || 0,
+          is_active: Boolean(t.is_active),
+          sample_type: t.sample_type ? String(t.sample_type) : undefined,
+          result_format: (t.result_format as LabTest['result_format']) || 'qualitative',
+          reference_range: t.reference_range ? String(t.reference_range) : undefined,
+          unit: t.unit ? String(t.unit) : undefined,
+          default_template: t.default_template ? String(t.default_template) : undefined,
+          created_at: String(t.created_at || new Date().toISOString()),
+          updated_at: String(t.updated_at || new Date().toISOString()),
+        }));
+        this.setItem(STORAGE_KEYS.TESTS, this.tests);
+        this.notify();
+      }
+    } catch (err) {
+      console.error('Unexpected error syncing lab tests:', err);
+    }
+  }
+
   public getLabTests(includeInactive = false): LabTest[] {
     if (includeInactive || this.currentStaff?.role === 'superuser') {
       return [...this.tests];
@@ -503,7 +567,7 @@ class Store {
     const newTest: LabTest = {
       ...data,
       code,
-      id: 'test-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'test-' + Date.now(),
       current_price: Number(data.current_price) || 0,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -513,7 +577,103 @@ class Store {
     this.setItem(STORAGE_KEYS.TESTS, this.tests);
     this.logAudit('CREATE_LAB_TEST', 'lab_tests', newTest.id, undefined, newTest as unknown as Record<string, unknown>);
     this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      supabase
+        .from('lab_tests')
+        .insert({
+          id: newTest.id,
+          code: newTest.code,
+          name: newTest.name,
+          category: newTest.category || 'General',
+          current_price: newTest.current_price,
+          is_active: newTest.is_active,
+          sample_type: newTest.sample_type || 'Whole Blood',
+          result_format: newTest.result_format || 'qualitative',
+          reference_range: newTest.reference_range ?? null,
+          unit: newTest.unit ?? null,
+        })
+        .then(({ error }) => {
+          if (error) console.error('Failed to sync created test to Supabase:', error);
+        });
+    }
+
     return newTest;
+  }
+
+  public updateLabTest(
+    testId: string,
+    updates: Partial<Omit<LabTest, 'id' | 'created_at' | 'updated_at'>>
+  ): LabTest {
+    if (this.currentStaff?.role !== 'superuser') {
+      throw new Error('Unauthorized: Only superusers can edit laboratory catalogue items.');
+    }
+    const idx = this.tests.findIndex((t) => t.id === testId);
+    if (idx === -1) throw new Error('Test not found.');
+
+    const oldTest = { ...this.tests[idx] };
+    const updatedTest: LabTest = {
+      ...oldTest,
+      ...updates,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (updates.code) {
+      const trimmedCode = updates.code.trim().toUpperCase();
+      if (this.tests.some((t) => t.id !== testId && t.code === trimmedCode)) {
+        throw new Error(`Test with code ${trimmedCode} already exists.`);
+      }
+      updatedTest.code = trimmedCode;
+    }
+
+    if (updates.current_price !== undefined) {
+      const newPrice = Number(updates.current_price) || 0;
+      if (oldTest.current_price !== newPrice) {
+        const historyEntry: TestPriceHistory = {
+          id: 'price-hist-' + Date.now(),
+          test_id: testId,
+          previous_price: oldTest.current_price,
+          new_price: newPrice,
+          changed_by: this.currentStaff.id,
+          changer_name: this.currentStaff.full_name,
+          change_reason: 'Updated in test details',
+          changed_at: new Date().toISOString(),
+        };
+        this.priceHistory.unshift(historyEntry);
+        this.setItem(STORAGE_KEYS.PRICE_HISTORY, this.priceHistory);
+      }
+      updatedTest.current_price = newPrice;
+    }
+
+    this.tests[idx] = updatedTest;
+    this.setItem(STORAGE_KEYS.TESTS, this.tests);
+    this.logAudit('UPDATE_LAB_TEST', 'lab_tests', testId, oldTest as unknown as Record<string, unknown>, updates as unknown as Record<string, unknown>);
+    this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      const payload: Record<string, unknown> = {
+        updated_at: updatedTest.updated_at,
+      };
+      if (updates.code) payload.code = updatedTest.code;
+      if (updates.name !== undefined) payload.name = updatedTest.name;
+      if (updates.category !== undefined) payload.category = updatedTest.category;
+      if (updates.current_price !== undefined) payload.current_price = updatedTest.current_price;
+      if (updates.is_active !== undefined) payload.is_active = updatedTest.is_active;
+      if (updates.sample_type !== undefined) payload.sample_type = updatedTest.sample_type;
+      if (updates.result_format !== undefined) payload.result_format = updatedTest.result_format;
+      if (updates.reference_range !== undefined) payload.reference_range = updatedTest.reference_range;
+      if (updates.unit !== undefined) payload.unit = updatedTest.unit;
+
+      supabase
+        .from('lab_tests')
+        .update(payload)
+        .eq('id', testId)
+        .then(({ error }) => {
+          if (error) console.error('Failed to sync updated test to Supabase:', error);
+        });
+    }
+
+    return updatedTest;
   }
 
   public updateLabTestPrice(testId: string, newPrice: number, changeReason: string): LabTest {
@@ -549,6 +709,20 @@ class Store {
       change_reason: changeReason,
     });
     this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      supabase
+        .from('lab_tests')
+        .update({
+          current_price: newPrice,
+          updated_at: this.tests[idx].updated_at,
+        })
+        .eq('id', testId)
+        .then(({ error }) => {
+          if (error) console.error('Failed to update price on Supabase:', error);
+        });
+    }
+
     return this.tests[idx];
   }
 
@@ -566,6 +740,20 @@ class Store {
 
     this.logAudit('TOGGLE_TEST_ACTIVE', 'lab_tests', testId, { is_active: wasActive }, { is_active: !wasActive });
     this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      supabase
+        .from('lab_tests')
+        .update({
+          is_active: !wasActive,
+          updated_at: this.tests[idx].updated_at,
+        })
+        .eq('id', testId)
+        .then(({ error }) => {
+          if (error) console.error('Failed to toggle active on Supabase:', error);
+        });
+    }
+
     return this.tests[idx];
   }
 
@@ -1202,6 +1390,10 @@ class Store {
       if (existing.status === 'released') {
         throw new Error('Released results cannot be silently overwritten. Use the amendment workflow with authorization.');
       }
+      // Only superuser can edit existing results (draft, submitted, etc.)
+      if (this.currentStaff.role !== 'superuser') {
+        throw new Error('Unauthorized: Only superusers can edit existing test results.');
+      }
       resultRecord = {
         ...existing,
         result_value: resultValue,
@@ -1292,8 +1484,8 @@ class Store {
     newResultValue: string,
     amendmentReason: string
   ): Promise<TestResult> {
-    if (this.currentStaff?.role !== 'superuser' && !this.currentStaff?.can_review_results) {
-      throw new Error('Unauthorized: Only superusers or authorized reviewers can amend released results.');
+    if (this.currentStaff?.role !== 'superuser') {
+      throw new Error('Unauthorized: Only superusers can amend released clinical results.');
     }
     const idx = this.results.findIndex((r) => r.id === resultId);
     if (idx === -1) throw new Error('Test result not found.');
