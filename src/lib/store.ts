@@ -14,6 +14,7 @@ import type {
   ResultRevision,
   AuditLog,
   ImportBatch,
+  GenderType,
 } from '../types/index.ts';
 import {
   registerPatient as rpcRegisterPatient,
@@ -249,9 +250,6 @@ class Store {
       this.removeItem(STORAGE_KEYS.CURRENT_USER);
     }
     this.notify();
-    if (staff) {
-      this.syncLabTestsFromSupabase();
-    }
   }
 
   public setCurrentStaff(staffId: string) {
@@ -548,6 +546,191 @@ class Store {
     }
   }
 
+  public async syncPatientsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const { data, error } = await supabase.from('patients').select('*').order('created_at', { ascending: false });
+      if (error) {
+        console.error('Failed to sync patients from Supabase:', error);
+        return;
+      }
+      if (data && data.length > 0) {
+        this.patients = data.map((p: Record<string, unknown>) => ({
+          id: String(p.id),
+          patient_number: String(p.patient_number),
+          full_name: String(p.full_name),
+          gender: (p.gender as GenderType) || 'Unknown',
+          date_of_birth: p.date_of_birth ? String(p.date_of_birth) : undefined,
+          age_years: p.age_years !== null && p.age_years !== undefined ? Number(p.age_years) : undefined,
+          age_category: (p.age_category as 'Adult' | 'Child') || (p.age_years && Number(p.age_years) < 18 ? 'Child' : 'Adult'),
+          phone: p.phone ? String(p.phone) : undefined,
+          email: p.email ? String(p.email) : undefined,
+          address: p.address ? String(p.address) : undefined,
+          emergency_contact: p.emergency_contact ? String(p.emergency_contact) : undefined,
+          created_at: String(p.created_at || new Date().toISOString()),
+          updated_at: String(p.updated_at || new Date().toISOString()),
+        }));
+        this.setItem(STORAGE_KEYS.PATIENTS, this.patients);
+        this.notify();
+      }
+    } catch (err) {
+      console.error('Unexpected error syncing patients:', err);
+    }
+  }
+
+  public async syncVisitsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const [visitsRes, orderedRes] = await Promise.all([
+        supabase.from('patient_visits').select('*').order('created_at', { ascending: false }),
+        supabase.from('ordered_tests').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (visitsRes.error) {
+        console.error('Failed to sync patient visits from Supabase:', visitsRes.error);
+        return;
+      }
+      if (visitsRes.data && visitsRes.data.length > 0) {
+        const map = new Map(this.visits.map((v) => [v.id, v]));
+        for (const v of visitsRes.data as PatientVisit[]) {
+          map.set(v.id, { ...map.get(v.id), ...v });
+        }
+        this.visits = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.VISITS, this.visits);
+      }
+      if (orderedRes.data && orderedRes.data.length > 0) {
+        const map = new Map(this.orderedTests.map((o) => [o.id, o]));
+        for (const o of orderedRes.data as OrderedTest[]) {
+          map.set(o.id, { ...map.get(o.id), ...o });
+        }
+        this.orderedTests = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.ORDERED_TESTS, this.orderedTests);
+      }
+      this.notify();
+    } catch (err) {
+      console.error('Unexpected error syncing visits:', err);
+    }
+  }
+
+  public async syncPaymentsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const [payRes, tvRes] = await Promise.all([
+        supabase.from('payments').select('*').order('created_at', { ascending: false }),
+        supabase.from('transfer_verifications').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (payRes.error) {
+        console.error('Failed to sync payments from Supabase:', payRes.error);
+        return;
+      }
+      if (payRes.data && payRes.data.length > 0) {
+        const map = new Map(this.payments.map((p) => [p.id, p]));
+        for (const p of payRes.data as Payment[]) {
+          map.set(p.id, { ...map.get(p.id), ...p });
+        }
+        this.payments = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.PAYMENTS, this.payments);
+      }
+      if (tvRes.data && tvRes.data.length > 0) {
+        const map = new Map(this.transfers.map((t) => [t.id, t]));
+        for (const t of tvRes.data as TransferVerification[]) {
+          map.set(t.id, { ...map.get(t.id), ...t });
+        }
+        this.transfers = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.TRANSFERS, this.transfers);
+      }
+      this.notify();
+    } catch (err) {
+      console.error('Unexpected error syncing payments:', err);
+    }
+  }
+
+  public async syncResultsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const { data, error } = await supabase.from('test_results').select('*').order('created_at', { ascending: false });
+      if (error) {
+        console.error('Failed to sync test results from Supabase:', error);
+        return;
+      }
+      if (data && data.length > 0) {
+        const map = new Map(this.results.map((r) => [r.id, r]));
+        for (const r of data as TestResult[]) {
+          map.set(r.id, { ...map.get(r.id), ...r });
+        }
+        this.results = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.RESULTS, this.results);
+        this.notify();
+      }
+    } catch (err) {
+      console.error('Unexpected error syncing test results:', err);
+    }
+  }
+
+  public async syncClosingsFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const [closingsRes, correctionsRes] = await Promise.all([
+        supabase.from('daily_closings').select('*').order('created_at', { ascending: false }),
+        supabase.from('closing_corrections').select('*').order('authorized_at', { ascending: false }),
+      ]);
+      if (closingsRes.error) {
+        console.error('Failed to sync daily closings from Supabase:', closingsRes.error);
+        return;
+      }
+      if (closingsRes.data && closingsRes.data.length > 0) {
+        const map = new Map(this.closings.map((c) => [c.id, c]));
+        for (const c of closingsRes.data as DailyClosing[]) {
+          map.set(c.id, { ...map.get(c.id), ...c });
+        }
+        this.closings = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
+      }
+      if (correctionsRes.data && correctionsRes.data.length > 0) {
+        const map = new Map(this.closingCorrections.map((cc) => [cc.id, cc]));
+        for (const cc of correctionsRes.data as ClosingCorrection[]) {
+          map.set(cc.id, { ...map.get(cc.id), ...cc });
+        }
+        this.closingCorrections = Array.from(map.values());
+        this.setItem(STORAGE_KEYS.CLOSING_CORRECTIONS, this.closingCorrections);
+      }
+      this.notify();
+    } catch (err) {
+      console.error('Unexpected error syncing daily closings:', err);
+    }
+  }
+
+  public async syncStaffFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    try {
+      const { data, error } = await supabase.from('staff_profiles').select('*').order('full_name');
+      if (error) {
+        console.error('Failed to sync staff from Supabase:', error);
+        return;
+      }
+      if (data && data.length > 0) {
+        this.staff = data as StaffProfile[];
+        this.setItem(STORAGE_KEYS.STAFF, this.staff);
+        this.notify();
+      }
+    } catch (err) {
+      console.error('Unexpected error syncing staff profiles:', err);
+    }
+  }
+
+  public async syncAllFromSupabase(): Promise<void> {
+    if (!isSupabaseReady() || !supabase) return;
+    await Promise.allSettled([
+      this.syncPatientsFromSupabase(),
+      this.syncLabTestsFromSupabase(),
+      this.syncVisitsFromSupabase(),
+      this.syncPaymentsFromSupabase(),
+      this.syncResultsFromSupabase(),
+      this.syncClosingsFromSupabase(),
+      this.syncStaffFromSupabase(),
+    ]);
+    this.notify();
+  }
+
   public getLabTests(includeInactive = false): LabTest[] {
     if (includeInactive || this.currentStaff?.role === 'superuser') {
       return [...this.tests];
@@ -762,6 +945,10 @@ class Store {
   }
 
   // --- Laboratory Visits and Test Orders ---
+  public getOrderedTests(): OrderedTest[] {
+    return [...this.orderedTests];
+  }
+
   public getVisits(): PatientVisit[] {
     // Hydrate visits with patient and ordered test details
     return this.visits.map((v) => ({
@@ -1408,7 +1595,7 @@ class Store {
       this.results[idx] = resultRecord;
     } else {
       resultRecord = {
-        id: 'res-' + Date.now(),
+        id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'res-' + Date.now(),
         ordered_test_id: orderedTestId,
         visit_id: orderedTest.visit_id,
         patient_id: visit.patient_id,
@@ -1433,13 +1620,84 @@ class Store {
       status: resultRecord.status,
     });
     this.notify();
+
+    if (isSupabaseReady() && supabase) {
+      if (idx !== -1) {
+        supabase
+          .from('test_results')
+          .update({
+            result_value: resultValue,
+            reference_range_used: referenceRangeUsed ?? null,
+            unit: unit ?? null,
+            clinical_notes: clinicalNotes ?? null,
+            status: submitForReview ? 'submitted_for_review' : 'draft',
+            updated_at: resultRecord.updated_at,
+          })
+          .eq('ordered_test_id', orderedTestId)
+          .then(({ error }) => {
+            if (error) console.error('Failed to sync updated test result to Supabase:', error);
+          });
+      } else {
+        supabase
+          .from('test_results')
+          .insert({
+            id: resultRecord.id,
+            ordered_test_id: orderedTestId,
+            visit_id: orderedTest.visit_id,
+            patient_id: visit.patient_id,
+            result_value: resultValue,
+            reference_range_used: referenceRangeUsed ?? null,
+            unit: unit ?? null,
+            clinical_notes: clinicalNotes ?? null,
+            status: submitForReview ? 'submitted_for_review' : 'draft',
+            performed_by: this.currentStaff.id,
+            performer_name: this.currentStaff.full_name,
+          })
+          .then(({ error }) => {
+            if (error) console.error('Failed to insert test result to Supabase:', error);
+          });
+      }
+
+      // Update ordered_tests status in Supabase only if caller is superuser or the ordering staff.
+      // Database RLS policy "ordered_tests: owner or superuser updates" requires:
+      // (ordering_staff_id = current_staff_id() or is_superuser())
+      // Non-superuser technicians do not own the order and cannot perform this direct update.
+      const canUpdateOrderedTestInDb =
+        this.currentStaff.role === 'superuser' ||
+        this.currentStaff.id === orderedTest.ordering_staff_id;
+
+      if (canUpdateOrderedTestInDb) {
+        supabase
+          .from('ordered_tests')
+          .update({ status: submitForReview ? 'completed' : 'in_progress' })
+          .eq('id', orderedTestId)
+          .then(({ error }) => {
+            if (error) console.error('Failed to update ordered_test status to Supabase:', error);
+          });
+      }
+    }
+
     return resultRecord;
   }
 
-  public approveAndReleaseResult(
+  /**
+   * Approve, release, or reject a test result (reviewer/superuser only).
+   *
+   * Database Trigger Requirement (trg_protect_test_results_lifecycle):
+   * Status progression must strictly follow: submitted_for_review -> approved -> released.
+   *
+   * When action is 'release' on a result currently in 'submitted_for_review':
+   * 1. First persist 'approved' status to Supabase and confirm success.
+   * 2. Only after approval is confirmed, persist 'released' status to Supabase.
+   * 3. If approval fails, do not attempt release.
+   * 4. If release fails after approval, keep the approved state and report the failure.
+   * 5. If already approved, directly proceed to release.
+   * 6. If already released, reject duplicate operations.
+   */
+  public async approveAndReleaseResult(
     resultId: string,
     action: 'approve' | 'release' | 'reject'
-  ): TestResult {
+  ): Promise<TestResult> {
     if (!this.currentStaff) throw new Error('Unauthenticated staff.');
     if (!this.currentStaff.can_review_results && this.currentStaff.role !== 'superuser') {
       throw new Error('Unauthorized: Only authorized result reviewers or superusers can approve/release results.');
@@ -1449,28 +1707,159 @@ class Store {
     if (idx === -1) throw new Error('Test result record not found.');
 
     const res = this.results[idx];
-    if (action === 'approve') {
-      res.status = 'approved';
-      res.reviewed_by = this.currentStaff.id;
-      res.reviewer_name = this.currentStaff.full_name;
-      res.approved_at = new Date().toISOString();
-    } else if (action === 'release') {
-      res.status = 'released';
-      res.released_by = this.currentStaff.id;
-      res.releaser_name = this.currentStaff.full_name;
-      res.released_at = new Date().toISOString();
-    } else if (action === 'reject') {
-      res.status = 'rejected';
-      res.reviewed_by = this.currentStaff.id;
-      res.reviewer_name = this.currentStaff.full_name;
+
+    // Prevent duplicate operations on released results
+    if (res.status === 'released') {
+      if (action === 'release') {
+        throw new Error('This clinical result has already been released.');
+      }
+      throw new Error('Released clinical results cannot be modified or rejected. Use the amendment workflow.');
     }
 
-    res.updated_at = new Date().toISOString();
-    this.results[idx] = res;
-    this.setItem(STORAGE_KEYS.RESULTS, this.results);
-    this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action, status: res.status });
-    this.notify();
-    return res;
+    const now = new Date().toISOString();
+    const staffId = this.currentStaff.id;
+    const staffName = this.currentStaff.full_name;
+
+    // --- REJECTION WORKFLOW ---
+    if (action === 'reject') {
+      if (isSupabaseReady() && supabase) {
+        const { data, error } = await supabase
+          .from('test_results')
+          .update({
+            status: 'rejected',
+            reviewed_by: staffId,
+            reviewer_name: staffName,
+            updated_at: now,
+          })
+          .eq('id', resultId)
+          .select('id');
+        if (error) {
+          throw new Error(`Failed to reject test result in database: ${error.message}`);
+        }
+        if (!data || data.length === 0 || data[0].id !== resultId) {
+          throw new Error('Database rejection update failed: No rows were updated. Check permissions or record existence.');
+        }
+      }
+      res.status = 'rejected';
+      res.reviewed_by = staffId;
+      res.reviewer_name = staffName;
+      res.updated_at = now;
+      this.results[idx] = res;
+      this.setItem(STORAGE_KEYS.RESULTS, this.results);
+      this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'reject', status: 'rejected' });
+      this.notify();
+      return res;
+    }
+
+    // --- APPROVAL WORKFLOW ---
+    if (action === 'approve') {
+      if (res.status === 'approved') {
+        return res; // Already approved, idempotent
+      }
+      if (isSupabaseReady() && supabase) {
+        const { data, error } = await supabase
+          .from('test_results')
+          .update({
+            status: 'approved',
+            reviewed_by: staffId,
+            reviewer_name: staffName,
+            approved_at: now,
+            updated_at: now,
+          })
+          .eq('id', resultId)
+          .select('id');
+        if (error) {
+          throw new Error(`Failed to approve test result in database: ${error.message}`);
+        }
+        if (!data || data.length === 0 || data[0].id !== resultId) {
+          throw new Error('Database approval update failed: No rows were updated. Check permissions or record existence.');
+        }
+      }
+      res.status = 'approved';
+      res.reviewed_by = staffId;
+      res.reviewer_name = staffName;
+      res.approved_at = now;
+      res.updated_at = now;
+      this.results[idx] = res;
+      this.setItem(STORAGE_KEYS.RESULTS, this.results);
+      this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'approve', status: 'approved' });
+      this.notify();
+      return res;
+    }
+
+    // --- RELEASE WORKFLOW ('release') ---
+    if (action === 'release') {
+      // Step 1: If current status is not 'approved' (e.g. 'submitted_for_review'), must transition to 'approved' first
+      if (res.status !== 'approved') {
+        const approvedAt = now;
+        if (isSupabaseReady() && supabase) {
+          const { data: approveData, error: approveError } = await supabase
+            .from('test_results')
+            .update({
+              status: 'approved',
+              reviewed_by: staffId,
+              reviewer_name: staffName,
+              approved_at: approvedAt,
+              updated_at: approvedAt,
+            })
+            .eq('id', resultId)
+            .select('id');
+          if (approveError) {
+            throw new Error(`Approval step failed before release: ${approveError.message}`);
+          }
+          if (!approveData || approveData.length === 0 || approveData[0].id !== resultId) {
+            throw new Error('Approval step failed before release: No rows were updated in database.');
+          }
+        }
+        // Approval confirmed in database: update local state to approved
+        res.status = 'approved';
+        res.reviewed_by = staffId;
+        res.reviewer_name = staffName;
+        res.approved_at = approvedAt;
+        res.updated_at = approvedAt;
+        this.results[idx] = res;
+        this.setItem(STORAGE_KEYS.RESULTS, this.results);
+        this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'approve', status: 'approved' });
+        this.notify();
+      }
+
+      // Step 2: Now transition from 'approved' to 'released'
+      const releasedAt = new Date().toISOString();
+      if (isSupabaseReady() && supabase) {
+        const { data: releaseData, error: releaseError } = await supabase
+          .from('test_results')
+          .update({
+            status: 'released',
+            released_by: staffId,
+            releaser_name: staffName,
+            released_at: releasedAt,
+            updated_at: releasedAt,
+          })
+          .eq('id', resultId)
+          .select('id');
+        if (releaseError) {
+          // Preserve local approved status and throw clear failure
+          throw new Error(`Result was approved, but release failed: ${releaseError.message}`);
+        }
+        if (!releaseData || releaseData.length === 0 || releaseData[0].id !== resultId) {
+          throw new Error('Result was approved, but release failed: No rows were updated in database.');
+        }
+      }
+
+      // Step 3: Release confirmed in database: update local state to released
+      res.status = 'released';
+      res.released_by = staffId;
+      res.releaser_name = staffName;
+      res.released_at = releasedAt;
+      res.updated_at = releasedAt;
+      this.results[idx] = res;
+      this.setItem(STORAGE_KEYS.RESULTS, this.results);
+      this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'release', status: 'released' });
+      this.notify();
+      return res;
+    }
+
+    throw new Error(`Unsupported review action: ${action}`);
   }
 
   /**

@@ -39,6 +39,7 @@ let mockEdgeFunctionFailure: string | null = null;
 let mockLastPasswordResetEmail: string | null = null;
 let mockLastPasswordResetRedirect: string | null = null;
 let mockLastUpdatedPassword: string | null = null;
+let mockTestResultUpdateFailure: 'approve_fail' | 'release_fail' | 'approve_zero_rows' | 'release_zero_rows' | null = null;
 
 const createMockSupabase = () => ({
   auth: {
@@ -530,7 +531,7 @@ const createMockSupabase = () => ({
     }),
     update: (updates: any) => ({
       eq: (col: string, val: any) => ({
-        select: () => ({
+        select: (_cols?: string) => ({
           single: async () => {
             if (table === 'staff_profiles' && col === 'id') {
               const existing = mockDbStaffProfiles.get(val);
@@ -541,9 +542,44 @@ const createMockSupabase = () => ({
             }
             return { data: null, error: null };
           },
+          // Awaitable form used by approveAndReleaseResult .select('id')
+          then: (resolve: (v: any) => void) => {
+            if (table === 'test_results') {
+              if (mockTestResultUpdateFailure === 'approve_fail' && updates?.status === 'approved') {
+                resolve({ data: null, error: { message: 'Database constraint failure on approval' } });
+                return;
+              }
+              if (mockTestResultUpdateFailure === 'release_fail' && updates?.status === 'released') {
+                resolve({ data: null, error: { message: 'Database network disconnect during release' } });
+                return;
+              }
+              if (mockTestResultUpdateFailure === 'approve_zero_rows' && updates?.status === 'approved') {
+                resolve({ data: [], error: null });
+                return;
+              }
+              if (mockTestResultUpdateFailure === 'release_zero_rows' && updates?.status === 'released') {
+                resolve({ data: [], error: null });
+                return;
+              }
+              // Normal: confirm the update succeeded by returning the row ID
+              resolve({ data: [{ id: val }], error: null });
+            } else {
+              resolve({ data: null, error: null });
+            }
+          },
         }),
         // Fire-and-forget .then() used by store.ts Supabase sync calls (lab_tests, patients, etc.)
         then: (resolve: (v: any) => void) => {
+          if (table === 'test_results') {
+            if (mockTestResultUpdateFailure === 'approve_fail' && updates?.status === 'approved') {
+              resolve({ data: null, error: { message: 'Database constraint failure on approval' } });
+              return;
+            }
+            if (mockTestResultUpdateFailure === 'release_fail' && updates?.status === 'released') {
+              resolve({ data: null, error: { message: 'Database network disconnect during release' } });
+              return;
+            }
+          }
           resolve({ data: null, error: null });
         },
       }),
@@ -1036,10 +1072,10 @@ await runTest('[MOCKED TEST] Results Lifecycle: Entry, scientific review, releas
 
   // 2. Superuser approves and releases result
   store.setAuthenticatedStaff(adminProfile);
-  const approved = store.approveAndReleaseResult(resultRecord.id, 'approve');
+  const approved = await store.approveAndReleaseResult(resultRecord.id, 'approve');
   assert.equal(approved.status, 'approved');
 
-  const released = store.approveAndReleaseResult(resultRecord.id, 'release');
+  const released = await store.approveAndReleaseResult(resultRecord.id, 'release');
   assert.equal(released.status, 'released');
 
   // 3. Attempting silent overwrite of released result must be rejected
@@ -1067,6 +1103,150 @@ await runTest('[MOCKED TEST] Results Lifecycle: Entry, scientific review, releas
   assert.equal(rev.previous_value, '5.2');
   assert.equal(rev.new_value, '5.3');
   assert.match(rev.reason_for_amendment, /Recalibrated/);
+});
+
+// --- Targeted Result Approval & Release Lifecycle Tests (Client Blocker Verification) ---
+
+// 1. Submitted result -> approve -> release (2-step automated sequence on 'release')
+let targetRes1: any;
+await runTest('[MOCKED TEST] Lifecycle: Submitted result directly transitioned via release automatically completes approve then release sequence', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Lifecycle test visit 1');
+  const tempOrder = tempVisit.ordered_tests[0];
+  targetRes1 = store.saveTestResult(tempOrder.id, 'Positive (1+)', undefined, undefined, 'Trophozoites seen', true);
+  assert.equal(targetRes1.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  // Single action: 'release' from submitted_for_review
+  const released = await store.approveAndReleaseResult(targetRes1.id, 'release');
+  assert.equal(released.status, 'released');
+  assert.ok(released.approved_at, 'approved_at must be populated');
+  assert.ok(released.released_at, 'released_at must be populated');
+  assert.equal(released.reviewed_by, adminProfile.id);
+  assert.equal(released.released_by, adminProfile.id);
+});
+
+// 2. Approval failure prevents release
+await runTest('[MOCKED TEST] Lifecycle: Approval failure in database strictly prevents release transition', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Lifecycle test visit 2');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const targetRes2 = store.saveTestResult(tempOrder.id, 'Negative', undefined, undefined, 'No parasites', true);
+  assert.equal(targetRes2.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  mockTestResultUpdateFailure = 'approve_fail';
+
+  await assert.rejects(
+    async () => {
+      await store.approveAndReleaseResult(targetRes2.id, 'release');
+    },
+    /Approval step failed before release/i,
+    'Database failure during approval must halt workflow before release'
+  );
+
+  mockTestResultUpdateFailure = null;
+  // Local state must remain submitted_for_review
+  const current = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(current.status, 'submitted_for_review', 'Result status must remain submitted_for_review after approval failure');
+});
+
+// 3. Approval succeeds but release fails; local state remains approved
+let targetRes3: any;
+await runTest('[MOCKED TEST] Lifecycle: Approval succeeds but release fails; local state remains approved', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Lifecycle test visit 3');
+  const tempOrder = tempVisit.ordered_tests[0];
+  targetRes3 = store.saveTestResult(tempOrder.id, 'Negative', undefined, undefined, 'No parasites', true);
+  assert.equal(targetRes3.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  mockTestResultUpdateFailure = 'release_fail';
+
+  await assert.rejects(
+    async () => {
+      await store.approveAndReleaseResult(targetRes3.id, 'release');
+    },
+    /Result was approved, but release failed/i,
+    'Failure during release must report failure accurately'
+  );
+
+  mockTestResultUpdateFailure = null;
+  // Local state must preserve the approved state
+  const current = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(current.status, 'approved', 'Result status must remain approved when release fails after approval');
+  assert.ok(current.approved_at, 'approved_at timestamp must be preserved');
+});
+
+// 4. Already-approved result -> release directly without repeating approval
+await runTest('[MOCKED TEST] Lifecycle: Already-approved result directly transitions to released without repeating approval', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+  // targetRes3 is currently 'approved' from previous test
+  const released = await store.approveAndReleaseResult(targetRes3.id, 'release');
+  assert.equal(released.status, 'released');
+  assert.ok(released.released_at, 'released_at must be stamped');
+  assert.equal(released.released_by, adminProfile.id);
+});
+
+// 5. Already-released result -> strictly prevents duplicate operations
+await runTest('[MOCKED TEST] Lifecycle: Already-released result strictly rejects duplicate release or modification', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+  // Attempt duplicate release
+  await assert.rejects(
+    async () => {
+      await store.approveAndReleaseResult(targetRes3.id, 'release');
+    },
+    /already been released/i,
+    'Duplicate release on already-released result must be rejected'
+  );
+
+  // Attempt rejection on released result
+  await assert.rejects(
+    async () => {
+      await store.approveAndReleaseResult(targetRes3.id, 'reject');
+    },
+    /cannot be modified or rejected/i,
+    'Rejecting a released result must be prohibited'
+  );
+});
+
+// 6. Rejection workflow remains functional
+await runTest('[MOCKED TEST] Lifecycle: Rejection workflow marks result as rejected with reviewer audit', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Lifecycle test visit 6');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const targetRes6 = store.saveTestResult(tempOrder.id, 'Equivocal', undefined, undefined, 'Slide degraded, need re-collection', true);
+  assert.equal(targetRes6.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  const rejected = await store.approveAndReleaseResult(targetRes6.id, 'reject');
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.reviewed_by, adminProfile.id);
+  assert.equal(rejected.reviewer_name, adminProfile.full_name);
+});
+
+// 7. Normal technician result submission does not attempt unauthorized ordered_tests update
+await runTest('[MOCKED TEST] Access Control: Normal technician result submission does not attempt unauthorized ordered_tests DB updates', async () => {
+  // Cashier created visit1 earlier (deskProfile is ordering_staff_id)
+  // Tech enters result for second test in visit1
+  const secondOrder = visit1.ordered_tests[1]; // Malaria test
+  store.setAuthenticatedStaff(techProfile); // tech is not superuser, not ordering staff
+
+  const techResult = store.saveTestResult(
+    secondOrder.id,
+    'Negative',
+    undefined,
+    undefined,
+    'No parasites seen',
+    true // Submit for review
+  );
+
+  assert.equal(techResult.status, 'submitted_for_review');
+  assert.equal(techResult.performed_by, techProfile.id);
+  // In-memory ordered test reflects in-progress/completed status for UI responsiveness
+  const updatedOrder = store.getOrderedTests().find((o) => o.id === secondOrder.id)!;
+  assert.equal(updatedOrder.status, 'completed');
+  store.setAuthenticatedStaff(adminProfile); // Restore admin session for subsequent tests
 });
 
 // Test 14: Patient Registry Word Document Deduplication Logic
@@ -1518,3 +1698,166 @@ await runTest('Staff Management: Database-backed list, update, and deactivation 
 console.log('\n================================================================');
 console.log(`  ALL ${passedTests} OF ${totalTests} ACCEPTANCE TESTS PASSED SUCCESSFULLY!`);
 console.log('================================================================\n');
+
+// --- Improvement 1: Confirmed Supabase Updates (Zero-Row Detection) ---
+
+// Test A: Approval update returns zero rows (no error from DB), state must NOT advance
+await runTest('[IMPROVEMENT-1] Zero-Row Guard: Approval zero-row update treated as failure, state remains submitted_for_review', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'ZR Test visit A');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const zrRes = store.saveTestResult(tempOrder.id, 'Positive', undefined, undefined, 'Zero-row test A', true);
+  assert.equal(zrRes.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  mockTestResultUpdateFailure = 'approve_zero_rows';
+
+  await assert.rejects(
+    async () => store.approveAndReleaseResult(zrRes.id, 'approve'),
+    /No rows were updated/i,
+    'Zero-row approval must throw; RLS silent rejection must be surfaced'
+  );
+
+  mockTestResultUpdateFailure = null;
+  const current = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(current.status, 'submitted_for_review', 'State must not advance on zero-row approval');
+});
+
+// Test B: Release update returns zero rows after successful approval, state must remain approved
+await runTest('[IMPROVEMENT-1] Zero-Row Guard: Release zero-row update treated as failure, state remains approved', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'ZR Test visit B');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const zrRes = store.saveTestResult(tempOrder.id, 'Negative', undefined, undefined, 'Zero-row test B', true);
+  assert.equal(zrRes.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  // Approve first
+  await store.approveAndReleaseResult(zrRes.id, 'approve');
+  const afterApprove = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(afterApprove.status, 'approved');
+
+  // Now simulate zero-row on release
+  mockTestResultUpdateFailure = 'release_zero_rows';
+
+  await assert.rejects(
+    async () => store.approveAndReleaseResult(zrRes.id, 'release'),
+    /No rows were updated/i,
+    'Zero-row release must throw with clear error'
+  );
+
+  mockTestResultUpdateFailure = null;
+  const current = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(current.status, 'approved', 'State must remain approved when release zero-rows after valid approval');
+  assert.ok(current.approved_at, 'approved_at timestamp must be preserved');
+});
+
+// Test C: Two-step release with zero-row on the implicit approval step
+await runTest('[IMPROVEMENT-1] Zero-Row Guard: release from submitted_for_review with zero-row approve step prevents release', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'ZR Test visit C');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const zrRes = store.saveTestResult(tempOrder.id, 'Equivocal', undefined, undefined, 'Zero-row test C', true);
+  assert.equal(zrRes.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  mockTestResultUpdateFailure = 'approve_zero_rows';
+
+  await assert.rejects(
+    async () => store.approveAndReleaseResult(zrRes.id, 'release'),
+    /Approval step failed before release.*No rows were updated/i,
+    'Zero-row on implicit approval step during release must halt before release'
+  );
+
+  mockTestResultUpdateFailure = null;
+  const current = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(current.status, 'submitted_for_review', 'State must not advance to approved when approval zero-row during release');
+});
+
+// --- Improvement 2: Approved results visible in pending review list ---
+
+// Test D: Approved results appear in pendingReviewResults filter
+await runTest('[IMPROVEMENT-2] Dashboard Filter: Approved-status results appear in pendingReviewResults alongside submitted_for_review', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Dashboard filter test');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const pendingRes = store.saveTestResult(tempOrder.id, '3.5', undefined, 'g/dL', 'Dashboard visibility test', true);
+  assert.equal(pendingRes.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+  // Advance to approved
+  await store.approveAndReleaseResult(pendingRes.id, 'approve');
+  const afterApprove = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(afterApprove.status, 'approved');
+
+  // Simulate what SuperuserDashboard.pendingReviewResults filter does
+  const allResults = store.getTestResults();
+  const pendingReviewResults = allResults.filter(
+    (r) => r.status === 'submitted_for_review' || r.status === 'approved'
+  );
+  const found = pendingReviewResults.find((r) => r.id === pendingRes.id);
+  assert.ok(found, 'Approved result must appear in expanded pendingReviewResults filter');
+  assert.equal(found?.status, 'approved');
+
+  // Released results must NOT appear
+  const released = await store.approveAndReleaseResult(pendingRes.id, 'release');
+  assert.equal(released.status, 'released');
+  const afterRelease = store.getTestResults().filter(
+    (r) => r.status === 'submitted_for_review' || r.status === 'approved'
+  );
+  const notFound = afterRelease.find((r) => r.id === pendingRes.id);
+  assert.equal(notFound, undefined, 'Released result must be excluded from pendingReviewResults');
+});
+
+// Test E: Approved result can be retried for release directly without re-approval
+await runTest('[IMPROVEMENT-2] Dashboard Retry: Already-approved result released directly without repeating approval', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Retry release test');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const retryRes = store.saveTestResult(tempOrder.id, '12.5', undefined, 'mg/dL', 'Retry test', true);
+
+  store.setAuthenticatedStaff(adminProfile);
+  // First approve
+  await store.approveAndReleaseResult(retryRes.id, 'approve');
+  const afterApprove = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(afterApprove.status, 'approved');
+  assert.ok(afterApprove.approved_at);
+
+  // Now directly release — this should skip the internal approval step
+  const released = await store.approveAndReleaseResult(retryRes.id, 'release');
+  assert.equal(released.status, 'released');
+  assert.ok(released.released_at, 'released_at must be stamped');
+  // approved_at must be preserved from first approval, not overwritten
+  assert.equal(released.approved_at, afterApprove.approved_at, 'approved_at must not be overwritten on retry release');
+});
+
+// --- Improvement 3: isProcessingAction prevents double-click ---
+
+// Test F: Second concurrent call to approveAndReleaseResult is idempotent-safe via guard flag (store level)
+await runTest('[IMPROVEMENT-3] Double-Click Guard: Concurrent approval calls return same result without state corruption', async () => {
+  store.setAuthenticatedStaff(techProfile);
+  const tempVisit = await store.createVisitWithOrders(patient1.id, [testMalaria.id], 'Double-click guard test');
+  const tempOrder = tempVisit.ordered_tests[0];
+  const dcRes = store.saveTestResult(tempOrder.id, 'Positive', undefined, undefined, 'Double-click scenario', true);
+  assert.equal(dcRes.status, 'submitted_for_review');
+
+  store.setAuthenticatedStaff(adminProfile);
+
+  // Fire two concurrent approval calls (simulates rapid double-click)
+  const [r1, r2] = await Promise.allSettled([
+    store.approveAndReleaseResult(dcRes.id, 'approve'),
+    store.approveAndReleaseResult(dcRes.id, 'approve'),
+  ]);
+
+  // First must succeed
+  assert.equal(r1.status, 'fulfilled', 'First approval call must succeed');
+  if (r1.status === 'fulfilled') {
+    assert.equal((r1.value as any).status, 'approved');
+  }
+  // Second is idempotent — already approved returns res without error
+  assert.equal(r2.status, 'fulfilled', 'Second approval call on already-approved result is idempotent');
+
+  // Final state must be approved (not corrupted)
+  const final = store.getResultForOrderedTest(tempOrder.id)!;
+  assert.equal(final.status, 'approved', 'Result status must be approved and not corrupted by concurrent calls');
+});

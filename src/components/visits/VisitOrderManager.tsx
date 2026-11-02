@@ -36,6 +36,8 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     initialPatientForNewVisit?.id || ''
   );
+  const [patientSearchQuery, setPatientSearchQuery] = useState('');
+  const [testCatalogueSearch, setTestCatalogueSearch] = useState('');
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [visitNotes, setVisitNotes] = useState('');
   const [newVisitError, setNewVisitError] = useState<string | null>(null);
@@ -44,6 +46,13 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const visits = store.getVisits();
   const patients = store.getPatients();
   const availableTests = store.getLabTests(false); // Active tests only
+
+  // Sync data from Supabase on mount
+  React.useEffect(() => {
+    store.syncPatientsFromSupabase();
+    store.syncLabTestsFromSupabase();
+    store.syncVisitsFromSupabase();
+  }, []);
 
   // If initial patient prop changed
   React.useEffect(() => {
@@ -62,8 +71,30 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
     return matchesSearch && matchesStatus;
   });
 
+  const filteredPatientsList = patients.filter((p) => {
+    const q = patientSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.full_name.toLowerCase().includes(q) ||
+      p.patient_number.toLowerCase().includes(q) ||
+      (p.phone && p.phone.toLowerCase().includes(q))
+    );
+  }).slice(0, 15);
+
+  const filteredAvailableTests = availableTests.filter((t) => {
+    const q = testCatalogueSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.code.toLowerCase().includes(q) ||
+      (t.category && t.category.toLowerCase().includes(q))
+    );
+  });
+
   const handleOpenNewVisit = () => {
     setSelectedPatientId(initialPatientForNewVisit?.id || '');
+    setPatientSearchQuery('');
+    setTestCatalogueSearch('');
     setSelectedTestIds([]);
     setVisitNotes('');
     setNewVisitError(null);
@@ -72,6 +103,8 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
 
   const handleCloseNewVisit = () => {
     setIsNewVisitOpen(false);
+    setPatientSearchQuery('');
+    setTestCatalogueSearch('');
     if (onClearInitialPatient) onClearInitialPatient();
   };
 
@@ -453,33 +486,228 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                   </div>
                 )}
 
-                {/* Patient Selector */}
+                {/* Searchable Patient Selection */}
                 <div className="form-group">
                   <label className="form-label">Select Registered Patient *</label>
-                  <select
-                    required
-                    value={selectedPatientId}
-                    onChange={(e) => setSelectedPatientId(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="">-- Choose a patient --</option>
-                    {patients.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.patient_number} — {p.full_name} ({p.phone || 'No phone'})
-                      </option>
-                    ))}
-                  </select>
+                  {selectedPatientId ? (
+                    (() => {
+                      const selPatient = patients.find((p) => p.id === selectedPatientId);
+                      return selPatient ? (
+                        <div
+                          style={{
+                            padding: '0.85rem 1rem',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--emerald-accent)',
+                            background: 'rgba(16, 185, 129, 0.08)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
+                              <span className="code-tag" style={{ background: 'var(--emerald-accent)', color: '#fff', fontWeight: 700 }}>
+                                {selPatient.patient_number}
+                              </span>
+                              <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>{selPatient.full_name}</span>
+                              <span className={`role-badge ${selPatient.age_category === 'Child' ? 'normal' : 'superuser'}`} style={{ fontSize: '0.65rem' }}>
+                                {selPatient.age_category || 'Adult'}
+                              </span>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                                ({selPatient.gender})
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                              📞 {selPatient.phone || 'No phone recorded'} {selPatient.address ? `• 📍 ${selPatient.address}` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPatientId('');
+                              setPatientSearchQuery('');
+                            }}
+                            className="btn btn-secondary btn-sm"
+                            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}
+                          >
+                            <X size={14} /> Change
+                          </button>
+                        </div>
+                      ) : null;
+                    })()
+                  ) : (
+                    <div>
+                      <div style={{ position: 'relative', marginBottom: '0.45rem' }}>
+                        <Search
+                          size={16}
+                          style={{
+                            position: 'absolute',
+                            left: '0.75rem',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            color: 'var(--text-muted)',
+                          }}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Search patient by name, ID (e.g. MKM-...), or phone..."
+                          value={patientSearchQuery}
+                          onChange={(e) => setPatientSearchQuery(e.target.value)}
+                          className="form-input"
+                          style={{
+                            paddingLeft: '2.4rem',
+                            paddingRight: patientSearchQuery ? '2.4rem' : '0.75rem',
+                          }}
+                          autoFocus
+                        />
+                        {patientSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setPatientSearchQuery('')}
+                            style={{
+                              position: 'absolute',
+                              right: '0.75rem',
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              background: 'none',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <X size={15} />
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        style={{
+                          maxHeight: '190px',
+                          overflowY: 'auto',
+                          border: '1px solid var(--border-light)',
+                          borderRadius: 'var(--radius-md)',
+                          background: 'var(--bg-input)',
+                        }}
+                      >
+                        {filteredPatientsList.length === 0 ? (
+                          <div
+                            style={{
+                              padding: '1rem',
+                              textAlign: 'center',
+                              color: 'var(--text-muted)',
+                              fontSize: '0.85rem',
+                            }}
+                          >
+                            {patientSearchQuery
+                              ? `No registered patients found matching "${patientSearchQuery}".`
+                              : 'No patients found. Please register the patient in Patients tab.'}
+                          </div>
+                        ) : (
+                          filteredPatientsList.map((p) => (
+                            <div
+                              key={p.id}
+                              onClick={() => {
+                                setSelectedPatientId(p.id);
+                                setPatientSearchQuery('');
+                              }}
+                              style={{
+                                padding: '0.65rem 0.85rem',
+                                borderBottom: '1px solid var(--border-light)',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                              }}
+                              onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)')}
+                              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                            >
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                  <span className="code-tag" style={{ fontSize: '0.72rem' }}>
+                                    {p.patient_number}
+                                  </span>
+                                  <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>{p.full_name}</span>
+                                  <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                    ({p.gender})
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                  📞 {p.phone || 'No phone'} • Category: {p.age_category || (p.age_years && p.age_years < 18 ? 'Child' : 'Adult')}
+                                </div>
+                              </div>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--cyan-accent)' }}>
+                                Select →
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Test Selector with Live Price Preview */}
+                {/* Test Selector with Search and Live Price Preview */}
                 <div className="form-group">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '0.35rem',
+                    }}
+                  >
                     <label className="form-label" style={{ margin: 0 }}>
                       Select Tests from Catalogue ({selectedTestIds.length} chosen)
                     </label>
                     <span style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--emerald-accent)' }}>
                       Total: {formatCurrency(calculatedTotal, settings.currency_symbol)}
                     </span>
+                  </div>
+
+                  {/* Test Catalogue Live Search */}
+                  <div style={{ position: 'relative', marginBottom: '0.45rem' }}>
+                    <Search
+                      size={15}
+                      style={{
+                        position: 'absolute',
+                        left: '0.7rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: 'var(--text-muted)',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Search tests by name, code (e.g. FBS), or category..."
+                      value={testCatalogueSearch}
+                      onChange={(e) => setTestCatalogueSearch(e.target.value)}
+                      className="form-input"
+                      style={{
+                        paddingLeft: '2.2rem',
+                        paddingRight: testCatalogueSearch ? '2.2rem' : '0.65rem',
+                        paddingBlock: '0.4rem',
+                        fontSize: '0.85rem',
+                      }}
+                    />
+                    {testCatalogueSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTestCatalogueSearch('')}
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
                   </div>
 
                   <div
@@ -492,12 +720,14 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                       padding: '0.5rem',
                     }}
                   >
-                    {availableTests.length === 0 ? (
-                      <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        No active tests found in catalogue. Please have the superuser add tests.
+                    {filteredAvailableTests.length === 0 ? (
+                      <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                        {testCatalogueSearch
+                          ? `No tests match "${testCatalogueSearch}". Clear search to view all tests.`
+                          : 'No active tests found in catalogue. Please have the superuser add tests.'}
                       </div>
                     ) : (
-                      availableTests.map((t) => {
+                      filteredAvailableTests.map((t) => {
                         const isChecked = selectedTestIds.includes(t.id);
                         return (
                           <div
@@ -527,6 +757,11 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                                 <span className="code-tag" style={{ marginLeft: '0.4rem', fontSize: '0.7rem' }}>
                                   {t.code}
                                 </span>
+                                {t.category && (
+                                  <span style={{ marginLeft: '0.4rem', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                    ({t.category})
+                                  </span>
+                                )}
                               </div>
                             </div>
                             <span style={{ fontWeight: 700, color: 'var(--emerald-accent)', fontSize: '0.88rem' }}>

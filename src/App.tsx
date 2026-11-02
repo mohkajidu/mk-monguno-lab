@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import './styles/index.css';
 
@@ -191,14 +191,33 @@ function App() {
 
   const isSuperuser = currentStaff?.role === 'superuser';
 
-  // Auto-redirect superuser to dashboard on login
+  // Auto-redirect superuser to dashboard once upon initial login/profile resolution
+  const initialRedirectStaffIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (isSuperuser && activeTab === 'patients') {
-      setActiveTab('dashboard');
-    } else if (!isSuperuser && activeTab === 'dashboard') {
-      setActiveTab('patients');
+    if (currentStaff) {
+      if (initialRedirectStaffIdRef.current !== currentStaff.id) {
+        initialRedirectStaffIdRef.current = currentStaff.id;
+        if (currentStaff.role === 'superuser') {
+          setActiveTab('dashboard');
+        } else {
+          setActiveTab('patients');
+        }
+      }
+    } else {
+      initialRedirectStaffIdRef.current = null;
     }
-  }, [isSuperuser, activeTab]);
+  }, [currentStaff]);
+
+  // If a normal user somehow ends up on a superuser-only tab, revert them to patients
+  useEffect(() => {
+    if (currentStaff && currentStaff.role !== 'superuser') {
+      const activeTabDef = ALL_TABS.find((t) => t.id === activeTab);
+      if (activeTabDef?.superuserOnly) {
+        setActiveTab('patients');
+      }
+    }
+  }, [currentStaff, activeTab]);
 
   // Compute visible navigation tabs
   const visibleTabs = ALL_TABS.filter((tab) => {
@@ -207,6 +226,13 @@ function App() {
   });
 
   // Cross-panel navigation helpers
+  const [selectedPatientIdForDetails, setSelectedPatientIdForDetails] = useState<string | null>(null);
+
+  const handleOpenPatientDetails = useCallback((patientId: string) => {
+    setSelectedPatientIdForDetails(patientId);
+    setActiveTab('patients');
+  }, []);
+
   const handleOpenPaymentForVisit = useCallback((visit: PatientVisit) => {
     setVisitForPayment(visit);
     setActiveTab('payments');
@@ -226,11 +252,13 @@ function App() {
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard':
-        return isSuperuser ? <SuperuserDashboard /> : null;
+        return isSuperuser ? <SuperuserDashboard onOpenPatientDetails={handleOpenPatientDetails} /> : null;
 
       case 'patients':
         return (
           <PatientManagement
+            initialSelectedPatientId={selectedPatientIdForDetails}
+            onClearInitialSelectedPatient={() => setSelectedPatientIdForDetails(null)}
             onSelectVisitForDetails={(visitId) => {
               const v = store.getVisitById(visitId);
               if (v) handleOpenPaymentForVisit(v);

@@ -38,6 +38,8 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
 
   // Result Approval & Release Modal
   const [reviewResult, setReviewResult] = useState<TestResult | null>(null);
+  const [isProcessingAction, setIsProcessingAction] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Amendment Modal
   const [amendResult, setAmendResult] = useState<TestResult | null>(null);
@@ -128,13 +130,17 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
     }
   };
 
-  const handleApproveReleaseAction = (action: 'approve' | 'release' | 'reject') => {
-    if (!reviewResult) return;
+  const handleApproveReleaseAction = async (action: 'approve' | 'release' | 'reject') => {
+    if (!reviewResult || isProcessingAction) return;
+    setIsProcessingAction(true);
+    setActionError(null);
     try {
-      store.approveAndReleaseResult(reviewResult.id, action);
+      await store.approveAndReleaseResult(reviewResult.id, action);
       setReviewResult(null);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Action failed.');
+      setActionError(err instanceof Error ? err.message : 'Action failed.');
+    } finally {
+      setIsProcessingAction(false);
     }
   };
 
@@ -487,11 +493,15 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
 
       {/* Reviewer Approval & Release Modal */}
       {reviewResult && (
-        <div className="modal-overlay" onClick={() => setReviewResult(null)}>
+        <div className="modal-overlay" onClick={() => { if (!isProcessingAction) setReviewResult(null); }}>
           <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Reviewer Result Verification</h3>
-              <button onClick={() => setReviewResult(null)} className="btn btn-secondary btn-sm">
+              <button
+                onClick={() => { if (!isProcessingAction) setReviewResult(null); }}
+                className="btn btn-secondary btn-sm"
+                disabled={isProcessingAction}
+              >
                 <X size={15} />
               </button>
             </div>
@@ -499,6 +509,21 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
               <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
                 Verify clinical validity before authorizing release to patient.
               </p>
+
+              {actionError && (
+                <div
+                  style={{
+                    padding: '0.65rem',
+                    background: 'var(--rose-subtle)',
+                    color: 'var(--rose-danger)',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.85rem',
+                    marginBottom: '0.75rem',
+                  }}
+                >
+                  {actionError}
+                </div>
+              )}
 
               <div style={{ background: 'var(--bg-input)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>ENTERED RESULT VALUE:</div>
@@ -522,21 +547,24 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
                   <button
                     onClick={() => handleApproveReleaseAction('approve')}
                     className="btn btn-cyan"
+                    disabled={isProcessingAction}
                   >
                     <CheckCircle2 size={16} />
-                    <span>Approve Result</span>
+                    <span>{isProcessingAction ? 'Processing...' : 'Approve Result'}</span>
                   </button>
                 )}
                 <button
                   onClick={() => handleApproveReleaseAction('release')}
                   className="btn btn-primary"
+                  disabled={isProcessingAction}
                 >
                   <FileCheck size={16} />
-                  <span>Authorize & Release</span>
+                  <span>{isProcessingAction ? 'Processing...' : 'Authorize & Release'}</span>
                 </button>
                 <button
                   onClick={() => handleApproveReleaseAction('reject')}
                   className="btn btn-danger"
+                  disabled={isProcessingAction}
                 >
                   <AlertCircle size={16} />
                   <span>Reject for Re-test</span>
@@ -544,7 +572,11 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
               </div>
             </div>
             <div className="modal-footer">
-              <button onClick={() => setReviewResult(null)} className="btn btn-secondary">
+              <button
+                onClick={() => { if (!isProcessingAction) setReviewResult(null); }}
+                className="btn btn-secondary"
+                disabled={isProcessingAction}
+              >
                 Cancel
               </button>
             </div>

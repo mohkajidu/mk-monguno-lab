@@ -14,11 +14,15 @@ import type { Patient, GenderType } from '../../types';
 import { formatCurrency } from '../../lib/calculations';
 
 interface PatientManagementProps {
+  initialSelectedPatientId?: string | null;
+  onClearInitialSelectedPatient?: () => void;
   onSelectVisitForDetails?: (visitId: string) => void;
   onInitiateNewVisit?: (patient: Patient) => void;
 }
 
 export const PatientManagement: React.FC<PatientManagementProps> = ({
+  initialSelectedPatientId,
+  onClearInitialSelectedPatient,
   onSelectVisitForDetails,
   onInitiateNewVisit,
 }) => {
@@ -26,6 +30,20 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+
+  // Sync patients on mount and react to initialSelectedPatientId
+  React.useEffect(() => {
+    store.syncPatientsFromSupabase();
+  }, []);
+
+  React.useEffect(() => {
+    if (initialSelectedPatientId) {
+      const target = store.findPatientById(initialSelectedPatientId);
+      if (target) {
+        setSelectedPatient(target);
+      }
+    }
+  }, [initialSelectedPatientId]);
 
   const currentStaff = store.getCurrentStaff();
   const isSuperuser = currentStaff?.role === 'superuser';
@@ -257,7 +275,10 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
             <div className="mobile-only" style={{ marginBottom: '0.25rem' }}>
               <button
                 type="button"
-                onClick={() => setSelectedPatient(null)}
+                onClick={() => {
+                  setSelectedPatient(null);
+                  if (onClearInitialSelectedPatient) onClearInitialSelectedPatient();
+                }}
                 className="btn btn-secondary btn-sm"
                 style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
