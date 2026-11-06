@@ -18,6 +18,7 @@ interface CreateStaffPayload {
   phone?: string;
   can_enter_results?: boolean;
   can_review_results?: boolean;
+  can_add_lab_tests?: boolean;
   temporary_password?: string;
 }
 
@@ -122,7 +123,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Invalid JSON body.' }, 400);
     }
 
-    const { email, full_name, role, phone, can_enter_results, can_review_results, temporary_password } = payload;
+    const { email, full_name, role, phone, can_enter_results, can_review_results, can_add_lab_tests, temporary_password } = payload;
 
     if (!email || typeof email !== 'string' || !email.includes('@')) {
       return jsonResponse({ error: 'Validation failed: A valid email address is required.' }, 400);
@@ -141,6 +142,7 @@ Deno.serve(async (req: Request) => {
     // Determine permissions
     const canEnter = role === 'superuser' ? true : Boolean(can_enter_results);
     const canReview = role === 'superuser' ? true : Boolean(can_review_results);
+    const canAddTests = role === 'superuser' ? true : Boolean(can_add_lab_tests);
 
     // Password setup: validate temporary password or generate a cryptographically strong one
     // Preserves the exact password without trimming, normalizing, or modifying characters
@@ -206,6 +208,7 @@ Deno.serve(async (req: Request) => {
         is_active: true,
         can_enter_results: canEnter,
         can_review_results: canReview,
+        can_add_lab_tests: canAddTests,
       })
       .select()
       .single();

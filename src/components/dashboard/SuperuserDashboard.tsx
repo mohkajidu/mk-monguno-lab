@@ -14,7 +14,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { store } from '../../lib/store';
-import { formatCurrency, sumMoney, getBusinessDate } from '../../lib/calculations';
+import { formatCurrency, sumMoney, subtractMoney, getBusinessDate } from '../../lib/calculations';
 import type { TestResult, OrderedTest, PatientVisit, Patient } from '../../types';
 
 interface StatCardProps {
@@ -148,7 +148,11 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
       };
     });
 
-  // Staff-level breakdown for date range
+  // Staff-level breakdown for date range (Option A: Multiple daily cash closings)
+  const rangeClosings = closings.filter(
+    (c) => c.business_date >= dateFrom && c.business_date <= dateTo
+  );
+
   const staffBreakdown = staffList.map((s) => {
     const staffPayments = rangePayments.filter((p) => p.receiving_staff_id === s.id);
     const cash = sumMoney(...staffPayments.filter((p) => p.payment_method === 'Cash').map((p) => p.amount));
@@ -157,9 +161,29 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
         .filter((p) => p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer')
         .map((p) => p.amount)
     );
+    const staffRangeClosings = rangeClosings.filter((c) => c.staff_id === s.id);
+    const cumulativeCashSubmitted = sumMoney(...staffRangeClosings.map((c) => c.physical_cash_submitted));
+    const submissionCount = staffRangeClosings.length;
+    const outstandingCash = subtractMoney(cash, cumulativeCashSubmitted);
     const todayClosing = closings.find((c) => c.staff_id === s.id && c.business_date === todayDate);
-    return { staff: s, cash, transfers, total: sumMoney(cash, transfers), todayClosing };
-  }).filter((row) => row.total > 0 || row.todayClosing);
+
+    return {
+      staff: s,
+      cash,
+      transfers,
+      total: sumMoney(cash, transfers),
+      todayClosing,
+      submissionCount,
+      cumulativeCashSubmitted,
+      outstandingCash,
+      staffRangeClosings,
+    };
+  }).filter((row) => row.total > 0 || row.submissionCount > 0);
+
+  const totalCumulativeSubmittedAll = sumMoney(
+    ...rangeClosings.map((c) => c.physical_cash_submitted)
+  );
+  const totalOutstandingCashAll = subtractMoney(totalCash, totalCumulativeSubmittedAll);
 
   const handleReviewAction = async (action: 'approve' | 'release' | 'reject') => {
     if (!reviewModalItem || isReviewing) return;
@@ -448,31 +472,42 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
         </div>
       </div>
 
-      {/* Staff Revenue Breakdown Table */}
+      {/* Staff Revenue Breakdown Table & Cumulative Cash Submitted */}
       <div className="glass-panel" style={{ overflow: 'hidden', marginBottom: '2rem' }}>
-        <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-light)' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Staff Revenue Breakdown — Selected Period</h3>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Cash and transfer collections per individual staff member.
-          </p>
+        <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Staff Revenue Breakdown & Daily Cash Closings</h3>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              Collections, multiple incremental submissions (Option A), and outstanding physical cash balances.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+            <span style={{ padding: '0.35rem 0.65rem', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-light)' }}>
+              Combined Submitted: <strong style={{ color: 'var(--cyan-accent)' }}>{formatCurrency(totalCumulativeSubmittedAll, settings.currency_symbol)}</strong>
+            </span>
+            <span style={{ padding: '0.35rem 0.65rem', background: 'var(--bg-elevated)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-light)' }}>
+              Combined Outstanding Cash: <strong style={{ color: totalOutstandingCashAll > 0 ? 'var(--amber-accent)' : 'var(--emerald-accent)' }}>{formatCurrency(totalOutstandingCashAll, settings.currency_symbol)}</strong>
+            </span>
+          </div>
         </div>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Staff Member</th>
-                <th>Cash Collected</th>
+                <th>Cash Received</th>
                 <th>Transfers Recorded</th>
-                <th>Total Collections</th>
-                <th>Today's Closing Status</th>
-                <th>Closing Discrepancy</th>
+                <th>Total Sales</th>
+                <th>Submissions</th>
+                <th>Cumulative Cash Submitted</th>
+                <th>Outstanding Physical Cash</th>
               </tr>
             </thead>
             <tbody>
               {staffBreakdown.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                    No payment activity in selected date range.
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    No payment activity or cash submissions in selected date range.
                   </td>
                 </tr>
               ) : (
@@ -494,34 +529,84 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                       {formatCurrency(row.total, settings.currency_symbol)}
                     </td>
                     <td>
-                      {row.todayClosing ? (
-                        <span className="badge badge-success">
-                          <CheckCircle size={12} /> Submitted
-                        </span>
-                      ) : row.cash > 0 ? (
-                        <span className="badge badge-danger">
-                          <AlertCircle size={12} /> Not Submitted
-                        </span>
-                      ) : (
-                        <span className="badge badge-neutral">No Cash Activity</span>
-                      )}
+                      <span className="badge badge-neutral" style={{ fontWeight: 700 }}>
+                        {row.submissionCount} {row.submissionCount === 1 ? 'Submission' : 'Submissions'}
+                      </span>
+                    </td>
+                    <td style={{ fontWeight: 700, color: 'var(--cyan-accent)' }}>
+                      {formatCurrency(row.cumulativeCashSubmitted, settings.currency_symbol)}
                     </td>
                     <td>
-                      {row.todayClosing ? (
-                        <span
-                          className={`badge ${
-                            row.todayClosing.cash_discrepancy === 0
-                              ? 'badge-success'
-                              : row.todayClosing.cash_discrepancy < 0
-                              ? 'badge-danger'
-                              : 'badge-warning'
-                          }`}
-                        >
-                          {formatCurrency(row.todayClosing.cash_discrepancy, settings.currency_symbol)}
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)' }}>—</span>
-                      )}
+                      <span
+                        className={`badge ${
+                          row.outstandingCash === 0
+                            ? 'badge-success'
+                            : row.outstandingCash > 0
+                            ? 'badge-warning'
+                            : 'badge-danger'
+                        }`}
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {formatCurrency(row.outstandingCash, settings.currency_symbol)}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Individual Daily Cash Closing Submissions Table (Option A Audit) */}
+      <div className="glass-panel" style={{ overflow: 'hidden', marginBottom: '2rem' }}>
+        <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-light)' }}>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Individual Cash-Closing Submissions (Option A — Incremental Records)</h3>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            Chronological audit of every separate physical cash submission ({rangeClosings.length} records in range). Previous submissions are never overwritten.
+          </p>
+        </div>
+        <div className="table-responsive">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Submission ID</th>
+                <th>Staff Member</th>
+                <th>Business Date</th>
+                <th>Submission Time</th>
+                <th>Additional Cash Submitted</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rangeClosings.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    No cash closing submissions recorded for selected period.
+                  </td>
+                </tr>
+              ) : (
+                rangeClosings.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <span className="code-tag" style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem' }}>
+                        {c.id.slice(0, 8)}...
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{c.staff_name || 'Staff Member'}</div>
+                    </td>
+                    <td style={{ fontSize: '0.82rem' }}>{c.business_date}</td>
+                    <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      {new Date(c.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </td>
+                    <td style={{ fontWeight: 700, color: 'var(--emerald-accent)', fontFamily: 'var(--font-mono)' }}>
+                      +{formatCurrency(c.physical_cash_submitted, settings.currency_symbol)}
+                    </td>
+                    <td>
+                      <span className={`badge ${c.status === 'approved' ? 'badge-success' : 'badge-neutral'}`} style={{ textTransform: 'capitalize' }}>
+                        {c.status === 'approved' ? 'Verified' : 'Submitted'}
+                      </span>
                     </td>
                   </tr>
                 ))

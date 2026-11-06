@@ -88,6 +88,7 @@ const defaultStaff: StaffProfile[] = [
     is_active: true,
     can_enter_results: true,
     can_review_results: true,
+    can_add_lab_tests: true,
     phone: '+234 803 111 2233',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -100,6 +101,7 @@ const defaultStaff: StaffProfile[] = [
     is_active: true,
     can_enter_results: false,
     can_review_results: false,
+    can_add_lab_tests: false,
     phone: '+234 803 222 3344',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -112,6 +114,7 @@ const defaultStaff: StaffProfile[] = [
     is_active: true,
     can_enter_results: true,
     can_review_results: false,
+    can_add_lab_tests: false,
     phone: '+234 803 333 4455',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -528,8 +531,9 @@ class Store {
           code: String(t.code),
           name: String(t.name),
           category: String(t.category || 'General'),
-          current_price: Number(t.current_price) || 0,
+          current_price: t.current_price !== null && t.current_price !== undefined ? Number(t.current_price) : null,
           is_active: Boolean(t.is_active),
+          requires_approval: t.requires_approval !== undefined ? Boolean(t.requires_approval) : true,
           sample_type: t.sample_type ? String(t.sample_type) : undefined,
           result_format: (t.result_format as LabTest['result_format']) || 'qualitative',
           reference_range: t.reference_range ? String(t.reference_range) : undefined,
@@ -739,19 +743,32 @@ class Store {
   }
 
   public createLabTest(data: Omit<LabTest, 'id' | 'created_at' | 'updated_at'>): LabTest {
-    if (this.currentStaff?.role !== 'superuser') {
-      throw new Error('Unauthorized: Only superusers can create test catalogue items.');
+    const isSuperuser = this.currentStaff?.role === 'superuser';
+    const canAdd = isSuperuser || Boolean(this.currentStaff?.can_add_lab_tests);
+    if (!canAdd) {
+      throw new Error('Unauthorized: You do not have permission to add items to the laboratory test catalogue.');
     }
     const code = data.code.trim().toUpperCase();
     if (this.tests.some((t) => t.code === code)) {
       throw new Error(`Test with code ${code} already exists.`);
     }
 
+    // Only superuser may set or modify test prices. Staff-created tests default to safe pending-price state (null price, inactive).
+    const assignedPrice = isSuperuser
+      ? (data.current_price !== null && data.current_price !== undefined ? Number(data.current_price) : null)
+      : null;
+    const isActive = isSuperuser ? Boolean(data.is_active ?? true) : false;
+    const requiresApproval = isSuperuser
+      ? (data.requires_approval !== undefined ? Boolean(data.requires_approval) : true)
+      : true;
+
     const newTest: LabTest = {
       ...data,
       code,
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'test-' + Date.now(),
-      current_price: Number(data.current_price) || 0,
+      current_price: assignedPrice,
+      is_active: isActive,
+      requires_approval: requiresApproval,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -775,6 +792,7 @@ class Store {
           result_format: newTest.result_format || 'qualitative',
           reference_range: newTest.reference_range ?? null,
           unit: newTest.unit ?? null,
+          requires_approval: newTest.requires_approval,
         })
         .then(({ error }) => {
           if (error) console.error('Failed to sync created test to Supabase:', error);
@@ -810,13 +828,13 @@ class Store {
     }
 
     if (updates.current_price !== undefined) {
-      const newPrice = Number(updates.current_price) || 0;
+      const newPrice = updates.current_price === null ? null : (Number(updates.current_price) || 0);
       if (oldTest.current_price !== newPrice) {
         const historyEntry: TestPriceHistory = {
           id: 'price-hist-' + Date.now(),
           test_id: testId,
-          previous_price: oldTest.current_price,
-          new_price: newPrice,
+          previous_price: oldTest.current_price ?? 0,
+          new_price: newPrice ?? 0,
           changed_by: this.currentStaff.id,
           changer_name: this.currentStaff.full_name,
           change_reason: 'Updated in test details',
@@ -826,6 +844,10 @@ class Store {
         this.setItem(STORAGE_KEYS.PRICE_HISTORY, this.priceHistory);
       }
       updatedTest.current_price = newPrice;
+    }
+
+    if (updates.requires_approval !== undefined) {
+      updatedTest.requires_approval = Boolean(updates.requires_approval);
     }
 
     this.tests[idx] = updatedTest;
@@ -846,6 +868,7 @@ class Store {
       if (updates.result_format !== undefined) payload.result_format = updatedTest.result_format;
       if (updates.reference_range !== undefined) payload.reference_range = updatedTest.reference_range;
       if (updates.unit !== undefined) payload.unit = updatedTest.unit;
+      if (updates.requires_approval !== undefined) payload.requires_approval = updatedTest.requires_approval;
 
       supabase
         .from('lab_tests')
@@ -877,7 +900,7 @@ class Store {
     const historyEntry: TestPriceHistory = {
       id: 'price-hist-' + Date.now(),
       test_id: testId,
-      previous_price: oldPrice,
+      previous_price: oldPrice ?? 0,
       new_price: newPrice,
       changed_by: this.currentStaff.id,
       changer_name: this.currentStaff.full_name,
@@ -1324,12 +1347,30 @@ class Store {
     return this.closings.find((c) => c.staff_id === staffId && c.business_date === businessDate);
   }
 
+  public getClosingsForStaffAndDate(staffId: string, businessDate: string): DailyClosing[] {
+    return this.closings.filter((c) => c.staff_id === staffId && c.business_date === businessDate);
+  }
+
+  public getCumulativeCashSubmittedForStaff(staffId: string, businessDate: string): number {
+    const list = this.getClosingsForStaffAndDate(staffId, businessDate);
+    return sumMoney(...list.map((c) => c.physical_cash_submitted));
+  }
+
+  public getCumulativeCashSubmittedAllStaff(businessDate: string): number {
+    const list = this.closings.filter((c) => c.business_date === businessDate);
+    return sumMoney(...list.map((c) => c.physical_cash_submitted));
+  }
+
+  public getOutstandingPhysicalCashForStaff(staffId: string, businessDate: string): number {
+    const expected = calculateExpectedCash(this.payments, staffId, businessDate);
+    const submitted = this.getCumulativeCashSubmittedForStaff(staffId, businessDate);
+    return subtractMoney(expected, submitted);
+  }
+
   /**
-   * Submit a daily cash closing.
-   * When Supabase is configured, delegates to submit_daily_closing() RPC which
-   * acquires an advisory lock to serialize with record_lab_payment(), computes
-   * expected_cash server-side, and enforces the no-duplicate-closing constraint.
-   * Falls back to a local-only path only when Supabase is not configured.
+   * Submit a daily cash closing (Option A – Additional Cash).
+   * Each submission represents additional physical cash received since the previous submission.
+   * Multiple submissions per business date are stored as separate immutable records.
    */
   public async submitDailyClosing(
     physicalCashSubmitted: number,
@@ -1344,12 +1385,6 @@ class Store {
     }
 
     const businessDate = getBusinessDate(this.settings.business_day_cutoff_hour);
-
-    // Guard early (client-side) — the DB will also enforce this
-    const existing = this.getClosingForStaffAndDate(this.currentStaff.id, businessDate);
-    if (existing) {
-      throw new Error('Closing for this business day has already been submitted. Repeated submissions are prohibited.');
-    }
 
     if (!isSupabaseReady() || !supabase) {
       throw new Error('Supabase client is not configured or authenticated. Daily cash closing requires an authoritative database connection.');
@@ -1372,14 +1407,19 @@ class Store {
       .single();
     if (refreshErr) throw new Error(`Closing submitted (ID: ${closingId}) but refresh failed: ${refreshErr.message}`);
 
+    const priorClosings = this.getClosingsForStaffAndDate(this.currentStaff.id, businessDate);
+    const priorCashSubmitted = sumMoney(...priorClosings.map((c) => c.physical_cash_submitted));
+    const cumulativeCashSubmitted = sumMoney(priorCashSubmitted, physicalCashSubmitted);
+
     const recordedCash = calculateExpectedCash(this.payments, this.currentStaff.id, businessDate);
     const recordedTransfer = calculateExpectedTransfer(this.payments, this.currentStaff.id, businessDate);
     const computedTotalSales = sumMoney(recordedCash, recordedTransfer);
-    const computedTotalReceived = sumMoney(physicalCashSubmitted, actualTransferSubmitted);
+    const computedTotalReceived = sumMoney(cumulativeCashSubmitted, actualTransferSubmitted);
     const computedDifference = subtractMoney(computedTotalReceived, computedTotalSales);
 
     const closingRecord: DailyClosing = {
       ...(closingRow as DailyClosing),
+      physical_cash_submitted: physicalCashSubmitted,
       transfer_amount_submitted: (closingRow as any)?.transfer_amount_submitted ?? actualTransferSubmitted,
       expected_cash: (closingRow as any)?.expected_cash ?? recordedCash,
       expected_transfer: (closingRow as any)?.expected_transfer ?? recordedTransfer,
@@ -1389,14 +1429,17 @@ class Store {
       reconciliation_version: (closingRow as any)?.reconciliation_version ?? 2,
     };
 
+    // Store as separate record without overwriting earlier submissions
     this.closings = this.closings.filter((c) => c.id !== closingId);
     this.closings.unshift(closingRecord);
     this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
     this.logAudit('SUBMIT_DAILY_CLOSING', 'daily_closings', closingId, undefined, {
       staff_id: this.currentStaff.id,
       business_date: businessDate,
-      physical_cash_submitted: physicalCashSubmitted,
-      transfer_amount_submitted: actualTransferSubmitted,
+      physical_cash_incremental: physicalCashSubmitted,
+      cumulative_cash_submitted: cumulativeCashSubmitted,
+      prior_cash_submitted: priorCashSubmitted,
+      submission_number: priorClosings.length + 1,
       total_sales: computedTotalSales,
       total_received: computedTotalReceived,
       difference: computedDifference,
@@ -1556,7 +1599,8 @@ class Store {
     referenceRangeUsed?: string,
     unit?: string,
     clinicalNotes?: string,
-    submitForReview = false
+    submitForReview = false,
+    releaseDirectly = false
   ): TestResult {
     if (!this.currentStaff) throw new Error('Unauthenticated staff.');
     if (!this.currentStaff.can_enter_results && this.currentStaff.role !== 'superuser') {
@@ -1567,6 +1611,23 @@ class Store {
     if (!orderedTest) throw new Error('Ordered test record not found.');
     const visit = this.visits.find((v) => v.id === orderedTest.visit_id);
     if (!visit) throw new Error('Associated visit record not found.');
+    const labTest = this.tests.find((t) => t.id === orderedTest.test_id);
+    const requiresApproval = labTest ? (labTest.requires_approval ?? true) : true;
+
+    if (releaseDirectly && requiresApproval) {
+      throw new Error('Unauthorized: This test requires administrator review and approval before release.');
+    }
+
+    const targetStatus: TestResult['status'] = releaseDirectly
+      ? 'released'
+      : submitForReview
+      ? 'submitted_for_review'
+      : 'draft';
+
+    const now = new Date().toISOString();
+    const releasedBy = targetStatus === 'released' ? this.currentStaff.id : undefined;
+    const releaserName = targetStatus === 'released' ? this.currentStaff.full_name : undefined;
+    const releasedAt = targetStatus === 'released' ? now : undefined;
 
     const idx = this.results.findIndex((r) => r.ordered_test_id === orderedTestId);
     let resultRecord: TestResult;
@@ -1577,9 +1638,19 @@ class Store {
       if (existing.status === 'released') {
         throw new Error('Released results cannot be silently overwritten. Use the amendment workflow with authorization.');
       }
-      // Only superuser can edit existing results (draft, submitted, etc.)
-      if (this.currentStaff.role !== 'superuser') {
-        throw new Error('Unauthorized: Only superusers can edit existing test results.');
+      const isSuper = this.currentStaff.role === 'superuser';
+      const isReviewer = isSuper || !!this.currentStaff.can_review_results;
+
+      // Only reviewers or superusers can modify approved results
+      if (existing.status === 'approved' && !isReviewer) {
+        throw new Error('Unauthorized: Results in approved status cannot be modified by entry staff.');
+      }
+
+      // If submitted for review, entry staff cannot tamper with values unless pulling back to draft
+      if (existing.status === 'submitted_for_review' && !isReviewer) {
+        if (targetStatus !== 'draft' && existing.result_value !== resultValue) {
+          throw new Error('Results submitted for clinical review cannot be modified by entry staff until reviewed.');
+        }
       }
       resultRecord = {
         ...existing,
@@ -1587,10 +1658,13 @@ class Store {
         reference_range_used: referenceRangeUsed,
         unit,
         clinical_notes: clinicalNotes,
-        status: submitForReview ? 'submitted_for_review' : 'draft',
+        status: targetStatus,
         performed_by: this.currentStaff.id,
         performer_name: this.currentStaff.full_name,
-        updated_at: new Date().toISOString(),
+        released_by: targetStatus === 'released' ? releasedBy : existing.released_by,
+        releaser_name: targetStatus === 'released' ? releaserName : existing.releaser_name,
+        released_at: targetStatus === 'released' ? releasedAt : existing.released_at,
+        updated_at: now,
       };
       this.results[idx] = resultRecord;
     } else {
@@ -1603,16 +1677,19 @@ class Store {
         reference_range_used: referenceRangeUsed,
         unit,
         clinical_notes: clinicalNotes,
-        status: submitForReview ? 'submitted_for_review' : 'draft',
+        status: targetStatus,
         performed_by: this.currentStaff.id,
         performer_name: this.currentStaff.full_name,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        released_by: releasedBy,
+        releaser_name: releaserName,
+        released_at: releasedAt,
+        created_at: now,
+        updated_at: now,
       };
       this.results.push(resultRecord);
     }
 
-    orderedTest.status = submitForReview ? 'completed' : 'in_progress';
+    orderedTest.status = (targetStatus === 'released' || submitForReview) ? 'completed' : 'in_progress';
     this.setItem(STORAGE_KEYS.RESULTS, this.results);
     this.setItem(STORAGE_KEYS.ORDERED_TESTS, this.orderedTests);
     this.logAudit('SAVE_TEST_RESULT', 'test_results', resultRecord.id, undefined, {
@@ -1630,7 +1707,10 @@ class Store {
             reference_range_used: referenceRangeUsed ?? null,
             unit: unit ?? null,
             clinical_notes: clinicalNotes ?? null,
-            status: submitForReview ? 'submitted_for_review' : 'draft',
+            status: targetStatus,
+            released_by: targetStatus === 'released' ? (releasedBy ?? null) : null,
+            releaser_name: targetStatus === 'released' ? (releaserName ?? null) : null,
+            released_at: targetStatus === 'released' ? (releasedAt ?? null) : null,
             updated_at: resultRecord.updated_at,
           })
           .eq('ordered_test_id', orderedTestId)
@@ -1649,9 +1729,12 @@ class Store {
             reference_range_used: referenceRangeUsed ?? null,
             unit: unit ?? null,
             clinical_notes: clinicalNotes ?? null,
-            status: submitForReview ? 'submitted_for_review' : 'draft',
+            status: targetStatus,
             performed_by: this.currentStaff.id,
             performer_name: this.currentStaff.full_name,
+            released_by: targetStatus === 'released' ? (releasedBy ?? null) : null,
+            releaser_name: targetStatus === 'released' ? (releaserName ?? null) : null,
+            released_at: targetStatus === 'released' ? (releasedAt ?? null) : null,
           })
           .then(({ error }) => {
             if (error) console.error('Failed to insert test result to Supabase:', error);
@@ -1659,9 +1742,6 @@ class Store {
       }
 
       // Update ordered_tests status in Supabase only if caller is superuser or the ordering staff.
-      // Database RLS policy "ordered_tests: owner or superuser updates" requires:
-      // (ordering_staff_id = current_staff_id() or is_superuser())
-      // Non-superuser technicians do not own the order and cannot perform this direct update.
       const canUpdateOrderedTestInDb =
         this.currentStaff.role === 'superuser' ||
         this.currentStaff.id === orderedTest.ordering_staff_id;
@@ -1669,7 +1749,7 @@ class Store {
       if (canUpdateOrderedTestInDb) {
         supabase
           .from('ordered_tests')
-          .update({ status: submitForReview ? 'completed' : 'in_progress' })
+          .update({ status: (targetStatus === 'released' || submitForReview) ? 'completed' : 'in_progress' })
           .eq('id', orderedTestId)
           .then(({ error }) => {
             if (error) console.error('Failed to update ordered_test status to Supabase:', error);
@@ -1681,32 +1761,37 @@ class Store {
   }
 
   /**
-   * Approve, release, or reject a test result (reviewer/superuser only).
+   * Approve, release, or reject a test result.
    *
    * Database Trigger Requirement (trg_protect_test_results_lifecycle):
-   * Status progression must strictly follow: submitted_for_review -> approved -> released.
-   *
-   * When action is 'release' on a result currently in 'submitted_for_review':
-   * 1. First persist 'approved' status to Supabase and confirm success.
-   * 2. Only after approval is confirmed, persist 'released' status to Supabase.
-   * 3. If approval fails, do not attempt release.
-   * 4. If release fails after approval, keep the approved state and report the failure.
-   * 5. If already approved, directly proceed to release.
-   * 6. If already released, reject duplicate operations.
+   * If requires_approval is TRUE:
+   *   Status progression must strictly follow: submitted_for_review -> approved -> released.
+   * If requires_approval is FALSE:
+   *   Direct release is permitted for authorized staff (can_enter_results, can_review_results, superuser).
    */
   public async approveAndReleaseResult(
     resultId: string,
     action: 'approve' | 'release' | 'reject'
   ): Promise<TestResult> {
     if (!this.currentStaff) throw new Error('Unauthenticated staff.');
-    if (!this.currentStaff.can_review_results && this.currentStaff.role !== 'superuser') {
-      throw new Error('Unauthorized: Only authorized result reviewers or superusers can approve/release results.');
-    }
 
     const idx = this.results.findIndex((r) => r.id === resultId);
     if (idx === -1) throw new Error('Test result record not found.');
 
     const res = this.results[idx];
+    const orderedTest = this.orderedTests.find((o) => o.id === res.ordered_test_id);
+    const labTest = orderedTest ? this.tests.find((t) => t.id === orderedTest.test_id) : undefined;
+    const requiresApproval = labTest ? (labTest.requires_approval ?? true) : true;
+
+    if (requiresApproval) {
+      if (!this.currentStaff.can_review_results && this.currentStaff.role !== 'superuser') {
+        throw new Error('Unauthorized: Only authorized result reviewers or superusers can approve/release results requiring approval.');
+      }
+    } else {
+      if (!this.currentStaff.can_enter_results && !this.currentStaff.can_review_results && this.currentStaff.role !== 'superuser') {
+        throw new Error('Unauthorized: Staff must have result entry or review permissions to release results.');
+      }
+    }
 
     // Prevent duplicate operations on released results
     if (res.status === 'released') {
@@ -1789,74 +1874,107 @@ class Store {
 
     // --- RELEASE WORKFLOW ('release') ---
     if (action === 'release') {
-      // Step 1: If current status is not 'approved' (e.g. 'submitted_for_review'), must transition to 'approved' first
-      if (res.status !== 'approved') {
-        const approvedAt = now;
+      if (requiresApproval) {
+        // Step 1: If current status is not 'approved' (e.g. 'submitted_for_review'), must transition to 'approved' first
+        if (res.status !== 'approved') {
+          const approvedAt = now;
+          if (isSupabaseReady() && supabase) {
+            const { data: approveData, error: approveError } = await supabase
+              .from('test_results')
+              .update({
+                status: 'approved',
+                reviewed_by: staffId,
+                reviewer_name: staffName,
+                approved_at: approvedAt,
+                updated_at: approvedAt,
+              })
+              .eq('id', resultId)
+              .select('id');
+            if (approveError) {
+              throw new Error(`Approval step failed before release: ${approveError.message}`);
+            }
+            if (!approveData || approveData.length === 0 || approveData[0].id !== resultId) {
+              throw new Error('Approval step failed before release: No rows were updated in database.');
+            }
+          }
+          // Approval confirmed in database: update local state to approved
+          res.status = 'approved';
+          res.reviewed_by = staffId;
+          res.reviewer_name = staffName;
+          res.approved_at = approvedAt;
+          res.updated_at = approvedAt;
+          this.results[idx] = res;
+          this.setItem(STORAGE_KEYS.RESULTS, this.results);
+          this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'approve', status: 'approved' });
+          this.notify();
+        }
+
+        // Step 2: Now transition from 'approved' to 'released'
+        const releasedAt = new Date().toISOString();
         if (isSupabaseReady() && supabase) {
-          const { data: approveData, error: approveError } = await supabase
+          const { data: releaseData, error: releaseError } = await supabase
             .from('test_results')
             .update({
-              status: 'approved',
-              reviewed_by: staffId,
-              reviewer_name: staffName,
-              approved_at: approvedAt,
-              updated_at: approvedAt,
+              status: 'released',
+              released_by: staffId,
+              releaser_name: staffName,
+              released_at: releasedAt,
+              updated_at: releasedAt,
             })
             .eq('id', resultId)
             .select('id');
-          if (approveError) {
-            throw new Error(`Approval step failed before release: ${approveError.message}`);
+          if (releaseError) {
+            throw new Error(`Result was approved, but release failed: ${releaseError.message}`);
           }
-          if (!approveData || approveData.length === 0 || approveData[0].id !== resultId) {
-            throw new Error('Approval step failed before release: No rows were updated in database.');
+          if (!releaseData || releaseData.length === 0 || releaseData[0].id !== resultId) {
+            throw new Error('Result was approved, but release failed: No rows were updated in database.');
           }
         }
-        // Approval confirmed in database: update local state to approved
-        res.status = 'approved';
-        res.reviewed_by = staffId;
-        res.reviewer_name = staffName;
-        res.approved_at = approvedAt;
-        res.updated_at = approvedAt;
+
+        // Step 3: Release confirmed in database: update local state to released
+        res.status = 'released';
+        res.released_by = staffId;
+        res.releaser_name = staffName;
+        res.released_at = releasedAt;
+        res.updated_at = releasedAt;
         this.results[idx] = res;
         this.setItem(STORAGE_KEYS.RESULTS, this.results);
-        this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'approve', status: 'approved' });
+        this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'release', status: 'released' });
         this.notify();
-      }
-
-      // Step 2: Now transition from 'approved' to 'released'
-      const releasedAt = new Date().toISOString();
-      if (isSupabaseReady() && supabase) {
-        const { data: releaseData, error: releaseError } = await supabase
-          .from('test_results')
-          .update({
-            status: 'released',
-            released_by: staffId,
-            releaser_name: staffName,
-            released_at: releasedAt,
-            updated_at: releasedAt,
-          })
-          .eq('id', resultId)
-          .select('id');
-        if (releaseError) {
-          // Preserve local approved status and throw clear failure
-          throw new Error(`Result was approved, but release failed: ${releaseError.message}`);
+        return res;
+      } else {
+        // Direct release for tests where requires_approval is false
+        const releasedAt = new Date().toISOString();
+        if (isSupabaseReady() && supabase) {
+          const { data: releaseData, error: releaseError } = await supabase
+            .from('test_results')
+            .update({
+              status: 'released',
+              released_by: staffId,
+              releaser_name: staffName,
+              released_at: releasedAt,
+              updated_at: releasedAt,
+            })
+            .eq('id', resultId)
+            .select('id');
+          if (releaseError) {
+            throw new Error(`Failed to release test result in database: ${releaseError.message}`);
+          }
+          if (!releaseData || releaseData.length === 0 || releaseData[0].id !== resultId) {
+            throw new Error('Database release update failed: No rows were updated.');
+          }
         }
-        if (!releaseData || releaseData.length === 0 || releaseData[0].id !== resultId) {
-          throw new Error('Result was approved, but release failed: No rows were updated in database.');
-        }
+        res.status = 'released';
+        res.released_by = staffId;
+        res.releaser_name = staffName;
+        res.released_at = releasedAt;
+        res.updated_at = releasedAt;
+        this.results[idx] = res;
+        this.setItem(STORAGE_KEYS.RESULTS, this.results);
+        this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'release', status: 'released' });
+        this.notify();
+        return res;
       }
-
-      // Step 3: Release confirmed in database: update local state to released
-      res.status = 'released';
-      res.released_by = staffId;
-      res.releaser_name = staffName;
-      res.released_at = releasedAt;
-      res.updated_at = releasedAt;
-      this.results[idx] = res;
-      this.setItem(STORAGE_KEYS.RESULTS, this.results);
-      this.logAudit('REVIEW_TEST_RESULT', 'test_results', resultId, undefined, { action: 'release', status: 'released' });
-      this.notify();
-      return res;
     }
 
     throw new Error(`Unsupported review action: ${action}`);

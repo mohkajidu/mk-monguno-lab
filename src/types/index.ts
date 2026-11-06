@@ -9,6 +9,7 @@ export interface StaffProfile {
   is_active: boolean;
   can_enter_results: boolean;
   can_review_results: boolean;
+  can_add_lab_tests?: boolean;
   phone?: string;
   created_at: string;
   updated_at: string;
@@ -78,8 +79,9 @@ export interface LabTest {
   code: string;
   name: string;
   category: string;
-  current_price: number;
+  current_price: number | null;
   is_active: boolean;
+  requires_approval: boolean;
   sample_type?: string;
   result_format: ResultFormat;
   reference_range?: string;

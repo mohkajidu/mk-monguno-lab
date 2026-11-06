@@ -8,10 +8,12 @@ import {
   ChevronRight,
   X,
   Edit2,
+  Printer,
 } from 'lucide-react';
 import { store } from '../../lib/store';
-import type { Patient, GenderType } from '../../types';
+import type { Patient, PatientVisit, GenderType } from '../../types';
 import { formatCurrency } from '../../lib/calculations';
+import { DiagnosticReportModal } from '../results/DiagnosticReportModal';
 
 interface PatientManagementProps {
   initialSelectedPatientId?: string | null;
@@ -30,6 +32,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [selectedVisitForReport, setSelectedVisitForReport] = useState<PatientVisit | null>(null);
 
   // Sync patients on mount and react to initialSelectedPatientId
   React.useEffect(() => {
@@ -158,8 +161,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
-      {/* Top Bar */}
+      {/* Top Bar — Excluded from print */}
       <div
+        className="no-print"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -182,9 +186,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
         </button>
       </div>
 
-      {/* Main Grid: Search/List on Left, Patient Record on Right */}
+      {/* Main Grid: Search/List on Left, Patient Record on Right — Excluded from print */}
       <div
-        className={selectedPatient ? "grid-split-view" : ""}
+        className={selectedPatient ? "grid-split-view no-print" : "no-print"}
         style={{
           display: 'grid',
           gridTemplateColumns: selectedPatient ? undefined : '1fr',
@@ -410,16 +414,28 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                         <div>
                           Total: <strong>{formatCurrency(v.total_amount, settings.currency_symbol)}</strong> | Paid: <strong>{formatCurrency(v.paid_amount, settings.currency_symbol)}</strong>
                         </div>
-                        {onSelectVisitForDetails && (
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                           <button
-                            onClick={() => onSelectVisitForDetails(v.id)}
+                            type="button"
+                            onClick={() => setSelectedVisitForReport(v)}
                             className="btn btn-secondary btn-sm"
                             style={{ padding: '0.25rem 0.65rem' }}
+                            title="Print Laboratory Diagnostic Report"
                           >
-                            <span>Open Visit Details</span>
-                            <ChevronRight size={13} />
+                            <Printer size={13} />
+                            <span>Print Report</span>
                           </button>
-                        )}
+                          {onSelectVisitForDetails && (
+                            <button
+                              onClick={() => onSelectVisitForDetails(v.id)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: '0.25rem 0.65rem' }}
+                            >
+                              <span>Open Visit Details</span>
+                              <ChevronRight size={13} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -755,6 +771,14 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Universal Printable Diagnostic Laboratory Report */}
+      {selectedVisitForReport && (
+        <DiagnosticReportModal
+          visit={selectedVisitForReport}
+          onClose={() => setSelectedVisitForReport(null)}
+        />
       )}
     </div>
   );

@@ -43,6 +43,8 @@ interface StaffFormProps {
   setCanEnterResults: (val: boolean) => void;
   canReviewResults: boolean;
   setCanReviewResults: (val: boolean) => void;
+  canAddLabTests: boolean;
+  setCanAddLabTests: (val: boolean) => void;
   temporaryPassword?: string;
   setTemporaryPassword?: (val: string) => void;
   confirmPassword?: string;
@@ -72,6 +74,8 @@ const StaffForm: React.FC<StaffFormProps> = ({
   setCanEnterResults,
   canReviewResults,
   setCanReviewResults,
+  canAddLabTests,
+  setCanAddLabTests,
   temporaryPassword = '',
   setTemporaryPassword,
   confirmPassword = '',
@@ -277,6 +281,7 @@ const StaffForm: React.FC<StaffFormProps> = ({
             alignItems: 'center',
             gap: '0.6rem',
             fontSize: '0.85rem',
+            marginBottom: '0.65rem',
             cursor: 'pointer',
           }}
         >
@@ -286,6 +291,22 @@ const StaffForm: React.FC<StaffFormProps> = ({
             onChange={(e) => setCanReviewResults(e.target.checked)}
           />
           <span>Can Review & Release Results (Medical Laboratory Scientist)</span>
+        </label>
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.85rem',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={canAddLabTests}
+            onChange={(e) => setCanAddLabTests(e.target.checked)}
+          />
+          <span>Can Add Lab Tests to Catalogue (Pending Superuser Pricing)</span>
         </label>
       </div>
     </div>
@@ -326,6 +347,7 @@ export const StaffManager: React.FC = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [canEnterResults, setCanEnterResults] = useState(false);
   const [canReviewResults, setCanReviewResults] = useState(false);
+  const [canAddLabTests, setCanAddLabTests] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Created Credentials Dialog State
@@ -377,6 +399,7 @@ export const StaffManager: React.FC = () => {
     setShowConfirmPassword(false);
     setCanEnterResults(false);
     setCanReviewResults(false);
+    setCanAddLabTests(false);
     setFormError(null);
     setIsAddOpen(true);
   };
@@ -388,6 +411,7 @@ export const StaffManager: React.FC = () => {
     setPhone(s.phone || '');
     setCanEnterResults(s.can_enter_results);
     setCanReviewResults(s.can_review_results);
+    setCanAddLabTests(Boolean(s.can_add_lab_tests));
     setFormError(null);
     setEditStaff(s);
   };
@@ -461,6 +485,7 @@ export const StaffManager: React.FC = () => {
           phone: phone.trim() || undefined,
           can_enter_results: canEnterResults,
           can_review_results: canReviewResults,
+          can_add_lab_tests: canAddLabTests,
           // Exact password as entered by administrator, without trimming or alteration
           temporary_password: temporaryPassword || undefined,
         });
@@ -492,6 +517,7 @@ export const StaffManager: React.FC = () => {
           is_active: true,
           can_enter_results: canEnterResults,
           can_review_results: canReviewResults,
+          can_add_lab_tests: canAddLabTests,
         });
         setIsAddOpen(false);
         setStaffList(store.getStaffMembers());
@@ -517,6 +543,7 @@ export const StaffManager: React.FC = () => {
           phone: phone.trim() || undefined,
           can_enter_results: canEnterResults,
           can_review_results: canReviewResults,
+          can_add_lab_tests: canAddLabTests,
         });
 
         if (error || !data) {
@@ -532,6 +559,7 @@ export const StaffManager: React.FC = () => {
           phone: phone.trim() || undefined,
           can_enter_results: canEnterResults,
           can_review_results: canReviewResults,
+          can_add_lab_tests: canAddLabTests,
         });
         setEditStaff(null);
         setStaffList(store.getStaffMembers());
@@ -660,7 +688,12 @@ export const StaffManager: React.FC = () => {
                             Review & Release
                           </span>
                         )}
-                        {!s.can_enter_results && !s.can_review_results && s.role !== 'superuser' && (
+                        {s.can_add_lab_tests && (
+                          <span className="badge badge-warning" style={{ fontSize: '0.7rem' }}>
+                            Add Lab Tests
+                          </span>
+                        )}
+                        {!s.can_enter_results && !s.can_review_results && !s.can_add_lab_tests && s.role !== 'superuser' && (
                           <span className="badge badge-neutral" style={{ fontSize: '0.7rem' }}>
                             Registration & Billing Only
                           </span>
@@ -733,6 +766,8 @@ export const StaffManager: React.FC = () => {
               setCanEnterResults={setCanEnterResults}
               canReviewResults={canReviewResults}
               setCanReviewResults={setCanReviewResults}
+              canAddLabTests={canAddLabTests}
+              setCanAddLabTests={setCanAddLabTests}
               temporaryPassword={temporaryPassword}
               setTemporaryPassword={setTemporaryPassword}
               confirmPassword={confirmPassword}
@@ -777,6 +812,8 @@ export const StaffManager: React.FC = () => {
               setCanEnterResults={setCanEnterResults}
               canReviewResults={canReviewResults}
               setCanReviewResults={setCanReviewResults}
+              canAddLabTests={canAddLabTests}
+              setCanAddLabTests={setCanAddLabTests}
               onCancel={() => setEditStaff(null)}
             />
           </div>

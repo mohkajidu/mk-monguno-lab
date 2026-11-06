@@ -468,40 +468,97 @@ body {
   background: rgba(0, 0, 0, 0.15);
 }
 
-/* Printable Receipts and Lab Reports */
+/* ==============================================================================
+   UNIVERSAL PRINT ENGINE: LABORATORY REPORTS & RECEIPTS
+   ============================================================================== */
 @media print {
-  body {
+  /* Suppress default browser page margins and footers (which inject the website URL) */
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html, body {
     background: #ffffff !important;
     color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
   }
-  .no-print, .app-header, .nav-tabs, .btn, .modal-header, .modal-footer {
+
+  /* Universal element suppression */
+  .no-print,
+  .app-header,
+  .nav-tabs,
+  .mobile-bottom-nav,
+  .mobile-drawer-overlay,
+  .modal-header,
+  .modal-footer,
+  .btn,
+  button {
     display: none !important;
   }
+
+  /* When printing from a modal overlay, hide all background application content */
+  .app-container > *:not(.modal-overlay),
+  main > div > *:not(.modal-overlay),
+  main > *:not(.modal-overlay),
+  body:has(.modal-overlay) main > *:not(.modal-overlay),
+  body:has(.modal-overlay) .page-header,
+  body:has(.modal-overlay) .glass-panel,
+  body:has(.modal-overlay) .table-responsive,
+  body:has(.modal-overlay) .data-table,
+  .dashboard-results-container,
+  .results-manager-view {
+    display: none !important;
+  }
+
+  /* Modal becomes transparent static container fitting physical paper */
   .modal-overlay {
     position: static !important;
-    background: none !important;
+    background: transparent !important;
     padding: 0 !important;
+    margin: 0 !important;
     display: block !important;
+    width: 100% !important;
+    height: auto !important;
   }
+
   .modal-content {
+    position: static !important;
     box-shadow: none !important;
     border: none !important;
     padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
     max-width: 100% !important;
     background: #ffffff !important;
+    color: #000000 !important;
   }
+
+  /* Printable Document Layout matching PT0596.pdf */
+  .printable-document {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 12mm 15mm !important; /* Standard physical document margin */
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    box-sizing: border-box !important;
+  }
+
   .print-only {
     display: block !important;
   }
-  .printable-document {
-    width: 100% !important;
-    max-width: 800px;
-    margin: 0 auto;
-    padding: 20px;
-    background: #ffffff !important;
-    color: #000000 !important;
-    box-shadow: none !important;
-    border: none !important;
+
+  /* Avoid pagination tears across findings or comments */
+  .page-break-avoid,
+  .printable-document div[style*="pageBreakInside"] {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 

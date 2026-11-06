@@ -50,26 +50,23 @@ export const SuperuserClosingReconciliation: React.FC = () => {
     const recordedTransfers = calculateExpectedTransfer(payments, staff.id, selectedDate);
     const totalSales = sumMoney(recordedCash, recordedTransfers);
 
-    const closing = closings.find((c) => c.staff_id === staff.id);
+    const staffClosings = closings.filter((c) => c.staff_id === staff.id);
+    const closing = staffClosings[0]; // Latest closing for status / verification
+    const submissionCount = staffClosings.length;
 
     // Identify whether closing is a pre-migration historical record (single cash only)
     const isHistorical = !!(closing && closing.reconciliation_version == null && closing.total_sales == null);
 
-    // The five figures for this staff member:
-    // 1. Total Sales: recordedCash + recordedTransfers
-    // 2. Cash: actual cash submitted
-    // 3. Transfer: actual transfer submitted (null for historical)
-    // 4. Total Received: Cash + Transfer (null for historical)
-    // 5. Difference: Total Received - Total Sales (null for historical)
-    const actualCash = closing ? closing.physical_cash_submitted : 0;
+    // Option A Cumulative Cash: sum of all incremental physical cash submissions for today
+    const actualCash = sumMoney(...staffClosings.map((c) => c.physical_cash_submitted));
     const actualTransfer = closing
       ? (isHistorical ? null : (closing.transfer_amount_submitted ?? 0))
       : 0;
     const totalReceived = closing
-      ? (isHistorical ? null : (closing.total_received ?? sumMoney(actualCash, actualTransfer ?? 0)))
+      ? (isHistorical ? null : sumMoney(actualCash, actualTransfer ?? 0))
       : 0;
     const difference = closing
-      ? (isHistorical ? null : (closing.difference ?? subtractMoney(totalReceived ?? 0, totalSales)))
+      ? (isHistorical ? null : subtractMoney(totalReceived ?? 0, totalSales))
       : 0;
 
     return {
@@ -79,6 +76,8 @@ export const SuperuserClosingReconciliation: React.FC = () => {
       recordedTransfers,
       totalSales,
       closing,
+      staffClosings,
+      submissionCount,
       isHistorical,
       actualCash,
       actualTransfer,

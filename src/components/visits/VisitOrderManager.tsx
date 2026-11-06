@@ -6,10 +6,12 @@ import {
   CreditCard,
   X,
   ChevronRight,
+  Printer,
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import type { Patient, PatientVisit } from '../../types';
 import { formatCurrency, sumMoney } from '../../lib/calculations';
+import { DiagnosticReportModal } from '../results/DiagnosticReportModal';
 
 interface VisitOrderManagerProps {
   onOpenPaymentModal: (visit: PatientVisit) => void;
@@ -30,6 +32,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedVisit, setSelectedVisit] = useState<PatientVisit | null>(null);
+  const [selectedVisitForReport, setSelectedVisitForReport] = useState<PatientVisit | null>(null);
 
   // New Visit Modal
   const [isNewVisitOpen, setIsNewVisitOpen] = useState(Boolean(initialPatientForNewVisit));
@@ -120,7 +123,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const calculatedTotal = sumMoney(
     ...availableTests
       .filter((t) => selectedTestIds.includes(t.id))
-      .map((t) => t.current_price)
+      .map((t) => t.current_price ?? 0)
   );
 
   const handleCreateVisit = async (e: React.FormEvent) => {
@@ -158,6 +161,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
       {/* Top Bar */}
       <div
+        className="no-print"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -180,9 +184,9 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
         </button>
       </div>
 
-      {/* Filter Row */}
+      {/* Filter Row — Excluded from print */}
       <div
-        className="glass-panel"
+        className="glass-panel no-print"
         style={{
           padding: '1rem',
           marginBottom: '1.5rem',
@@ -230,9 +234,9 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
         </div>
       </div>
 
-      {/* Layout: Visits Table on Left, Visit Detail on Right */}
+      {/* Layout: Visits Table on Left, Visit Detail on Right — Excluded from print */}
       <div
-        className={selectedVisit ? "grid-split-view-rev" : ""}
+        className={selectedVisit ? "grid-split-view-rev no-print" : "no-print"}
         style={{
           display: 'grid',
           gridTemplateColumns: selectedVisit ? undefined : '1fr',
@@ -399,6 +403,16 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                   <span>Record Payment for Balance</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setSelectedVisitForReport(selectedVisit)}
+                className="btn btn-secondary btn-sm"
+                style={{ width: '100%', marginTop: '0.5rem' }}
+                title="Print Laboratory Diagnostic Report for this Visit"
+              >
+                <Printer size={14} />
+                <span>Print Diagnostic Report</span>
+              </button>
             </div>
 
             {/* Ordered Tests List with Result Triggers */}
@@ -458,6 +472,14 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Universal Printable Diagnostic Laboratory Report */}
+      {selectedVisitForReport && (
+        <DiagnosticReportModal
+          visit={selectedVisitForReport}
+          onClose={() => setSelectedVisitForReport(null)}
+        />
+      )}
 
       {/* Create New Visit Modal */}
       {isNewVisitOpen && (
@@ -765,7 +787,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                               </div>
                             </div>
                             <span style={{ fontWeight: 700, color: 'var(--emerald-accent)', fontSize: '0.88rem' }}>
-                              {formatCurrency(t.current_price, settings.currency_symbol)}
+                              {formatCurrency(t.current_price ?? 0, settings.currency_symbol)}
                             </span>
                           </div>
                         );

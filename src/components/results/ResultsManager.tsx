@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import type { OrderedTest, PatientVisit, TestResult } from '../../types';
+import { DiagnosticReportModal } from './DiagnosticReportModal';
 
 interface ResultsManagerProps {
   initialOrderedTestId?: string | null;
@@ -110,7 +111,7 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
     return matchesSearch && matchesStatus;
   });
 
-  const handleSaveResult = (submitForReview: boolean) => {
+  const handleSaveResult = (submitForReview: boolean, releaseDirectly = false) => {
     if (!activeOrderForEntry) return;
     setEntryError(null);
 
@@ -121,7 +122,8 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
         refRangeUsed.trim() || undefined,
         unit.trim() || undefined,
         clinicalNotes.trim() || undefined,
-        submitForReview
+        submitForReview,
+        releaseDirectly
       );
       setActiveOrderForEntry(null);
       if (onClearInitialOrder) onClearInitialOrder();
@@ -165,8 +167,9 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
-      {/* Top Header */}
+      {/* Top Header — Excluded from print */}
       <div
+        className="no-print"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -184,9 +187,9 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
         </div>
       </div>
 
-      {/* Filter Row */}
+      {/* Filter Row — Excluded from print */}
       <div
-        className="glass-panel"
+        className="glass-panel no-print"
         style={{
           padding: '1rem',
           marginBottom: '1.5rem',
@@ -235,8 +238,8 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
         </div>
       </div>
 
-      {/* Ordered Tests & Results Table */}
-      <div className="glass-panel" style={{ overflow: 'hidden' }}>
+      {/* Ordered Tests & Results Table — Excluded from print */}
+      <div className="glass-panel no-print" style={{ overflow: 'hidden' }}>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
@@ -471,21 +474,45 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
               </div>
             </div>
             <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                onClick={() => handleSaveResult(false)}
-                className="btn btn-secondary"
-              >
-                Save as Draft
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveResult(true)}
-                className="btn btn-primary"
-              >
-                <Send size={14} />
-                <span>Submit for Supervisor Review</span>
-              </button>
+              {(() => {
+                const labTest = activeOrderForEntry
+                  ? store.getLabTests(true).find((t) => t.id === activeOrderForEntry.test_id)
+                  : undefined;
+                const requiresApproval = labTest ? (labTest.requires_approval ?? true) : true;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveResult(false)}
+                      className="btn btn-secondary"
+                    >
+                      Save as Draft
+                    </button>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      {!requiresApproval && (
+                        <button
+                          type="button"
+                          onClick={() => handleSaveResult(false, true)}
+                          className="btn btn-success"
+                        >
+                          <CheckCircle2 size={14} />
+                          <span>Save &amp; Release Result</span>
+                        </button>
+                      )}
+                      {requiresApproval && (
+                        <button
+                          type="button"
+                          onClick={() => handleSaveResult(true)}
+                          className="btn btn-primary"
+                        >
+                          <Send size={14} />
+                          <span>Submit for Supervisor Review</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -649,249 +676,11 @@ export const ResultsManager: React.FC<ResultsManagerProps> = ({
         </div>
       )}
 
-      {/* Printable Diagnostic Laboratory Report (Exact PT0596.pdf Reference Layout) */}
-      {reportVisit && (() => {
-        const patient = reportVisit.patient;
-        const ageDisplay = patient?.age_category === 'Adult'
-          ? 'Ad'
-          : patient?.age_category === 'Child'
-          ? 'Child'
-          : patient?.age_years
-          ? `${patient.age_years} yrs`
-          : 'N/A';
-
-        // Gather clinical comments from results or visit notes
-        const visitComments = (reportVisit.ordered_tests
-          ?.map((ot) => allResults.find((r) => r.ordered_test_id === ot.id)?.clinical_notes)
-          .filter(Boolean) || []) as string[];
-        const combinedComment = visitComments.length > 0
-          ? visitComments.join('; ')
-          : (reportVisit.notes || '');
-
-        return (
-          <div className="modal-overlay" onClick={() => setReportVisit(null)}>
-            <div
-              className="modal-content"
-              style={{ maxWidth: '800px', background: '#fff', color: '#000' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="modal-header no-print" style={{ borderBottomColor: '#e2e8f0' }}>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#000' }}>
-                  Laboratory Diagnostic Report — {reportVisit.visit_number}
-                </h3>
-                <button
-                  onClick={() => setReportVisit(null)}
-                  className="btn btn-secondary btn-sm"
-                  style={{ color: '#000', borderColor: '#cbd5e1' }}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-
-              <div
-                className="modal-body printable-document"
-                style={{
-                  padding: '2.5rem 3rem',
-                  fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                  color: '#000',
-                  background: '#fff',
-                }}
-              >
-                {/* Header: Heartbeat Logo Left + Cyan Contact Box Right */}
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    marginBottom: '2rem',
-                    gap: '1.5rem',
-                  }}
-                >
-                  {/* Left: Heartbeat SVG wave & Green Heart + Lab Name */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-                    <svg
-                      width="52"
-                      height="52"
-                      viewBox="0 0 48 48"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      style={{ flexShrink: 0 }}
-                    >
-                      {/* Heartbeat pulse wave path */}
-                      <path
-                        d="M4 24h8l4-10 6 22 5-14 4 6h13"
-                        stroke="#16a34a"
-                        strokeWidth="3.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      {/* Small heart accent */}
-                      <path
-                        d="M27 9c-2 0-3.5 1.5-4 2.8-.5-1.3-2-2.8-4-2.8-2.5 0-4.5 2-4.5 4.5 0 4 8.5 9.5 8.5 9.5s8.5-5.5 8.5-9.5c0-2.5-2-4.5-4.5-4.5z"
-                        fill="#22c55e"
-                        opacity="0.85"
-                      />
-                    </svg>
-                    <div>
-                      <div
-                        style={{
-                          fontSize: '1.4rem',
-                          fontWeight: 900,
-                          letterSpacing: '-0.02em',
-                          color: '#0f172a',
-                          lineHeight: 1.15,
-                        }}
-                      >
-                        MK MONGUNO
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '0.92rem',
-                          fontWeight: 800,
-                          letterSpacing: '0.04em',
-                          color: '#16a34a',
-                          marginTop: '2px',
-                        }}
-                      >
-                        MEDICAL SERVICES
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Solid Cyan Contact Card */}
-                  <div
-                    style={{
-                      background: '#55d0e0',
-                      color: '#000',
-                      borderRadius: '8px',
-                      padding: '8px 14px',
-                      fontSize: '0.78rem',
-                      fontWeight: 800,
-                      lineHeight: 1.35,
-                      textAlign: 'right',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                    }}
-                  >
-                    <div>MADUGANARI JUNCTION, BESIDE</div>
-                    <div>MK MONGUNO FILLING STATION.</div>
-                    <div>SHOP NO B28</div>
-                    <div style={{ marginTop: '2px' }}>09167222733</div>
-                  </div>
-                </div>
-
-                {/* Patient Demographics (Unbordered, left-aligned) */}
-                <div
-                  style={{
-                    fontSize: '0.95rem',
-                    lineHeight: 1.75,
-                    fontWeight: 700,
-                    color: '#000',
-                    marginBottom: '1.5rem',
-                  }}
-                >
-                  <div>
-                    Name: <span style={{ fontWeight: 600 }}>{patient?.full_name || '—'}</span>
-                  </div>
-                  <div>
-                    Patient Id; <span style={{ fontWeight: 600 }}>{patient?.patient_number || '—'}</span>
-                  </div>
-                  <div>
-                    Gender: <span style={{ fontWeight: 600 }}>{patient?.gender || '—'}</span>
-                  </div>
-                  <div>
-                    Age: <span style={{ fontWeight: 600 }}>{ageDisplay}</span>
-                  </div>
-                </div>
-
-                {/* Centered Underlined Heading */}
-                <div
-                  style={{
-                    textAlign: 'center',
-                    margin: '2rem 0 1.75rem',
-                    fontSize: '1.25rem',
-                    fontWeight: 800,
-                    color: '#000',
-                  }}
-                >
-                  <u>Test Result:</u>
-                </div>
-
-                {/* Stacked Diagnostic Findings (Test: / Result:) */}
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '1.25rem',
-                    marginBottom: '2rem',
-                  }}
-                >
-                  {reportVisit.ordered_tests?.map((ot) => {
-                    const r = allResults.find((res) => res.ordered_test_id === ot.id);
-                    return (
-                      <div
-                        key={ot.id}
-                        style={{
-                          fontSize: '0.95rem',
-                          lineHeight: 1.6,
-                          color: '#000',
-                        }}
-                      >
-                        <div>
-                          <strong>Test: </strong>
-                          <span>{ot.test_name}</span>
-                        </div>
-                        <div>
-                          <strong>Result: </strong>
-                          <span style={{ fontWeight: 700 }}>{r?.result_value || 'Pending'}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Optional Comment Section */}
-                {combinedComment.trim() && (
-                  <div
-                    style={{
-                      marginTop: '2rem',
-                      paddingTop: '1rem',
-                      borderTop: '1px dashed #cbd5e1',
-                      fontSize: '0.95rem',
-                      lineHeight: 1.6,
-                      color: '#000',
-                    }}
-                  >
-                    <strong>Comment: </strong>
-                    <span>{combinedComment.trim()}</span>
-                  </div>
-                )}
-              </div>
-
-              <div
-                className="modal-footer no-print"
-                style={{ borderTopColor: '#e2e8f0', background: '#f8fafc' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setReportVisit(null)}
-                  className="btn btn-secondary"
-                  style={{ color: '#000', borderColor: '#cbd5e1' }}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="btn btn-primary"
-                >
-                  <Printer size={15} />
-                  <span>Print Diagnostic Report</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {/* Universal Printable Diagnostic Laboratory Report */}
+      <DiagnosticReportModal
+        visit={reportVisit}
+        onClose={() => setReportVisit(null)}
+      />
     </div>
   );
 };

@@ -131,6 +131,7 @@ export interface AdminCreateStaffParams {
   phone?: string;
   can_enter_results?: boolean;
   can_review_results?: boolean;
+  can_add_lab_tests?: boolean;
   temporary_password?: string;
 }
 

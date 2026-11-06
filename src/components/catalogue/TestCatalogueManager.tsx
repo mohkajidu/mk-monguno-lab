@@ -16,6 +16,7 @@ export const TestCatalogueManager: React.FC = () => {
   const currentStaff = store.getCurrentStaff();
   const settings = store.getSettings();
   const isSuperuser = currentStaff?.role === 'superuser';
+  const canAddLabTests = isSuperuser || Boolean(currentStaff?.can_add_lab_tests);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -30,6 +31,7 @@ export const TestCatalogueManager: React.FC = () => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('General');
   const [initialPrice, setInitialPrice] = useState('');
+  const [requiresApproval, setRequiresApproval] = useState(true);
   const [sampleType, setSampleType] = useState('Whole Blood');
   const [resultFormat, setResultFormat] = useState<ResultFormat>('qualitative');
   const [referenceRange, setReferenceRange] = useState('');
@@ -42,6 +44,7 @@ export const TestCatalogueManager: React.FC = () => {
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState('General');
   const [editPrice, setEditPrice] = useState('');
+  const [editRequiresApproval, setEditRequiresApproval] = useState(true);
   const [editSampleType, setEditSampleType] = useState('Whole Blood');
   const [editResultFormat, setEditResultFormat] = useState<ResultFormat>('qualitative');
   const [editRefRange, setEditRefRange] = useState('');
@@ -70,6 +73,7 @@ export const TestCatalogueManager: React.FC = () => {
     setName('');
     setCategory('General');
     setInitialPrice('');
+    setRequiresApproval(true);
     setSampleType('Whole Blood');
     setResultFormat('qualitative');
     setReferenceRange('');
@@ -82,10 +86,15 @@ export const TestCatalogueManager: React.FC = () => {
     e.preventDefault();
     setAddTestError(null);
 
-    const price = parseFloat(initialPrice);
-    if (isNaN(price) || price < 0) {
-      setAddTestError('Please enter a valid, non-negative price.');
-      return;
+    // Only superusers may set a price; staff-created tests are pending-price (null)
+    let priceValue: number | null = null;
+    if (isSuperuser) {
+      const price = parseFloat(initialPrice);
+      if (isNaN(price) || price < 0) {
+        setAddTestError('Please enter a valid, non-negative price.');
+        return;
+      }
+      priceValue = price;
     }
 
     try {
@@ -93,8 +102,9 @@ export const TestCatalogueManager: React.FC = () => {
         code: code.trim(),
         name: name.trim(),
         category: category.trim() || 'General',
-        current_price: price,
-        is_active: true,
+        current_price: priceValue,
+        is_active: isSuperuser ? true : false,
+        requires_approval: isSuperuser ? requiresApproval : true,
         sample_type: sampleType.trim() || undefined,
         result_format: resultFormat,
         reference_range: referenceRange.trim() || undefined,
@@ -108,7 +118,7 @@ export const TestCatalogueManager: React.FC = () => {
 
   const handleOpenPriceModal = (test: LabTest) => {
     setPriceEditTest(test);
-    setNewPriceInput(String(test.current_price));
+    setNewPriceInput(test.current_price !== null && test.current_price !== undefined ? String(test.current_price) : '');
     setPriceChangeReason('');
     setPriceEditError(null);
   };
@@ -140,7 +150,8 @@ export const TestCatalogueManager: React.FC = () => {
     setEditCode(test.code);
     setEditName(test.name);
     setEditCategory(test.category);
-    setEditPrice(String(test.current_price));
+    setEditPrice(test.current_price !== null && test.current_price !== undefined ? String(test.current_price) : '');
+    setEditRequiresApproval(test.requires_approval !== undefined ? test.requires_approval : true);
     setEditSampleType(test.sample_type || 'Whole Blood');
     setEditResultFormat(test.result_format);
     setEditRefRange(test.reference_range || '');
@@ -152,10 +163,14 @@ export const TestCatalogueManager: React.FC = () => {
     e.preventDefault();
     if (!editModalTest) return;
 
-    const price = parseFloat(editPrice);
-    if (isNaN(price) || price < 0) {
-      setEditError('Price must be a valid non-negative number.');
-      return;
+    let priceValue: number | null | undefined = undefined;
+    if (editPrice.trim() !== '') {
+      const price = parseFloat(editPrice);
+      if (isNaN(price) || price < 0) {
+        setEditError('Price must be a valid non-negative number.');
+        return;
+      }
+      priceValue = price;
     }
     if (!editName.trim()) {
       setEditError('Test name is required.');
@@ -171,7 +186,8 @@ export const TestCatalogueManager: React.FC = () => {
         code: editCode.trim().toUpperCase(),
         name: editName.trim(),
         category: editCategory.trim() || 'General',
-        current_price: price,
+        ...(priceValue !== undefined ? { current_price: priceValue } : {}),
+        requires_approval: editRequiresApproval,
         sample_type: editSampleType.trim() || undefined,
         result_format: editResultFormat,
         reference_range: editRefRange.trim() || undefined,
@@ -212,7 +228,7 @@ export const TestCatalogueManager: React.FC = () => {
           </p>
         </div>
 
-        {isSuperuser && (
+        {canAddLabTests && (
           <button onClick={handleOpenAdd} className="btn btn-primary">
             <Plus size={16} />
             <span>Add New Laboratory Test</span>
@@ -319,14 +335,25 @@ export const TestCatalogueManager: React.FC = () => {
                       )}
                     </td>
                     <td>
-                      <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--emerald-accent)' }}>
-                        {formatCurrency(t.current_price, settings.currency_symbol)}
-                      </span>
+                      {t.current_price !== null && t.current_price !== undefined ? (
+                        <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--emerald-accent)' }}>
+                          {formatCurrency(t.current_price, settings.currency_symbol)}
+                        </span>
+                      ) : (
+                        <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>Pending Price</span>
+                      )}
                     </td>
                     <td>
-                      <span className={`badge ${t.is_active ? 'badge-success' : 'badge-neutral'}`}>
-                        {t.is_active ? 'Active' : 'Inactive'}
-                      </span>
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span className={`badge ${t.is_active ? 'badge-success' : 'badge-neutral'}`}>
+                          {t.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                        {(t.requires_approval ?? true) ? (
+                          <span className="badge badge-info" style={{ fontSize: '0.68rem' }}>Needs Approval</span>
+                        ) : (
+                          <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>Direct Release</span>
+                        )}
+                      </div>
                     </td>
                     {isSuperuser && (
                       <td>
@@ -438,17 +465,34 @@ export const TestCatalogueManager: React.FC = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Price ({settings.currency_symbol}) *</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      required
-                      placeholder="0.00"
-                      value={initialPrice}
-                      onChange={(e) => setInitialPrice(e.target.value)}
-                      className="form-input"
-                    />
+                    <label className="form-label">
+                      Price ({settings.currency_symbol}) {isSuperuser ? '*' : ''}
+                    </label>
+                    {isSuperuser ? (
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        placeholder="0.00"
+                        value={initialPrice}
+                        onChange={(e) => setInitialPrice(e.target.value)}
+                        className="form-input"
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          padding: '0.6rem 0.75rem',
+                          background: 'var(--bg-tertiary)',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '0.85rem',
+                          color: 'var(--text-muted)',
+                          border: '1px dashed var(--border-subtle)',
+                        }}
+                      >
+                        Price will be set by the administrator before this test becomes available for ordering.
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -500,6 +544,27 @@ export const TestCatalogueManager: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                {isSuperuser && (
+                  <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.6rem',
+                        fontSize: '0.85rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={requiresApproval}
+                        onChange={(e) => setRequiresApproval(e.target.checked)}
+                      />
+                      <span>Requires Administrator Approval before result release</span>
+                    </label>
+                  </div>
+                )}
               </div>
               <div className="modal-footer">
                 <button type="button" onClick={() => setIsAddModalOpen(false)} className="btn btn-secondary">
@@ -639,6 +704,32 @@ export const TestCatalogueManager: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.6rem',
+                      fontSize: '0.85rem',
+                      cursor: 'pointer',
+                      opacity: isSuperuser ? 1 : 0.5,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={editRequiresApproval}
+                      onChange={(e) => isSuperuser && setEditRequiresApproval(e.target.checked)}
+                      disabled={!isSuperuser}
+                    />
+                    <span>Requires Administrator Approval before result release</span>
+                  </label>
+                  {!isSuperuser && (
+                    <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginLeft: '1.4rem' }}>
+                      Only the administrator can change this setting.
+                    </p>
+                  )}
+                </div>
               </div>
               <div className="modal-footer">
                 <button type="button" onClick={() => setEditModalTest(null)} className="btn btn-secondary">
@@ -692,7 +783,7 @@ export const TestCatalogueManager: React.FC = () => {
                   <input
                     type="text"
                     disabled
-                    value={formatCurrency(priceEditTest.current_price, settings.currency_symbol)}
+                    value={formatCurrency(priceEditTest.current_price ?? 0, settings.currency_symbol)}
                     className="form-input"
                     style={{ background: 'var(--bg-elevated)', opacity: 0.8 }}
                   />

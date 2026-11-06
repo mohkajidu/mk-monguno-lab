@@ -170,8 +170,9 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
-      {/* Top Header */}
+      {/* Top Header — Excluded from print */}
       <div
+        className="no-print"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -212,10 +213,10 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
         )}
       </div>
 
-      {/* Superuser Transfer Verification Queue Banner */}
+      {/* Superuser Transfer Verification Queue Banner — Excluded from print */}
       {isSuperuser && transferQueue.filter((t) => t.status === 'pending').length > 0 && (
         <div
-          className="glass-panel"
+          className="glass-panel no-print"
           style={{
             padding: '1.25rem',
             marginBottom: '1.5rem',
@@ -270,9 +271,9 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
         </div>
       )}
 
-      {/* Filter Row */}
+      {/* Filter Row — Excluded from print */}
       <div
-        className="glass-panel"
+        className="glass-panel no-print"
         style={{
           padding: '1rem',
           marginBottom: '1.5rem',
@@ -319,8 +320,8 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
         </div>
       </div>
 
-      {/* Payments Table */}
-      <div className="glass-panel" style={{ overflow: 'hidden' }}>
+      {/* Payments Table — Excluded from print */}
+      <div className="glass-panel no-print" style={{ overflow: 'hidden' }}>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
