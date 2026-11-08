@@ -129,6 +129,7 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
   const totalReceived = sumMoney(totalCash, totalTransfers);
   const pendingTransfers = transferQueue.filter((t) => t.status === 'pending').length;
   const verifiedTransfers = transferQueue.filter((t) => t.status === 'verified').length;
+  const staffConfirmedTransfers = transferQueue.filter((t) => t.status === 'staff_confirmed').length;
   const discrepancyTransfers = transferQueue.filter((t) => t.status === 'discrepancy').length;
   const todayDate = getBusinessDate(settings.business_day_cutoff_hour);
   const activePatientsWithBalance = visits.filter((v) => v.balance_amount > 0).length;
@@ -288,7 +289,11 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
           value={formatCurrency(totalTransfers, settings.currency_symbol)}
           icon={CreditCard}
           color="var(--purple-accent)"
-          sub={`${pendingTransfers} pending bank verification`}
+          sub={
+            pendingTransfers > 0
+              ? `${pendingTransfers} pending bank check (${staffConfirmedTransfers} staff confirmed)`
+              : `${staffConfirmedTransfers} counter confirmed`
+          }
         />
         <StatCard
           label="Outstanding Balances"
@@ -309,7 +314,7 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
           value={discrepancyTransfers}
           icon={AlertCircle}
           color="var(--rose-danger)"
-          sub={`${verifiedTransfers} verified, ${pendingTransfers} pending`}
+          sub={`${verifiedTransfers} bank verified, ${staffConfirmedTransfers} counter confirmed`}
         />
       </div>
 
@@ -538,13 +543,12 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                     </td>
                     <td>
                       <span
-                        className={`badge ${
-                          row.outstandingCash === 0
+                        className={`badge ${row.outstandingCash === 0
                             ? 'badge-success'
                             : row.outstandingCash > 0
-                            ? 'badge-warning'
-                            : 'badge-danger'
-                        }`}
+                              ? 'badge-warning'
+                              : 'badge-danger'
+                          }`}
                         style={{ fontFamily: 'var(--font-mono)' }}
                       >
                         {formatCurrency(row.outstandingCash, settings.currency_symbol)}
@@ -678,11 +682,11 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                           }}
                           title={p.patient_id ? 'Click to open patient record' : undefined}
                         >
-                          {patient?.full_name || p.patient?.full_name || 'Patient'}
+                          {patient?.full_name || p.patient?.full_name || 'Historical / Unlinked'}
                           {p.patient_id && <ExternalLink size={12} />}
                         </div>
                         <div className="code-tag" style={{ fontSize: '0.7rem' }}>
-                          {patient?.patient_number || p.patient?.patient_number || '—'}
+                          {patient?.patient_number || p.patient?.patient_number || 'N/A'}
                         </div>
                       </td>
                       <td style={{ fontSize: '0.85rem' }}>
@@ -690,11 +694,10 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                       </td>
                       <td>
                         <span
-                          className={`badge ${
-                            p.payment_method === 'Cash'
+                          className={`badge ${p.payment_method === 'Cash'
                               ? 'badge-success'
                               : 'badge-purple'
-                          }`}
+                            }`}
                           style={{
                             background: p.payment_method === 'Cash' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(147, 51, 234, 0.15)',
                             color: p.payment_method === 'Cash' ? 'var(--emerald-accent)' : 'var(--purple-accent)',

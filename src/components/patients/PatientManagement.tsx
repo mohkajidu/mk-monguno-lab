@@ -54,7 +54,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
   // Form State
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
-  const [ageCategory, setAgeCategory] = useState<'Adult' | 'Child'>('Adult');
+  const [ageYears, setAgeYears] = useState<string>('');
+  const [rawAgeInput, setRawAgeInput] = useState<string>('');
   const [gender, setGender] = useState<GenderType>('Male');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
@@ -73,7 +74,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
   const handleOpenRegister = () => {
     setFullName('');
     setPhone('');
-    setAgeCategory('Adult');
+    setAgeYears('');
+    setRawAgeInput('');
     setGender('Male');
     setEmail('');
     setAddress('');
@@ -86,7 +88,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     if (!isSuperuser) return;
     setFullName(p.full_name);
     setPhone(p.phone || '');
-    setAgeCategory(p.age_category || (p.age_years && p.age_years < 18 ? 'Child' : 'Adult'));
+    setAgeYears(p.age_years !== undefined && p.age_years !== null ? String(p.age_years) : '');
+    setRawAgeInput(p.raw_age_input || '');
     setGender(p.gender);
     setEmail(p.email || '');
     setAddress(p.address || '');
@@ -113,10 +116,12 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     if (isRegistering) return;
     setIsRegistering(true);
     try {
+      const parsedAge = ageYears.trim() !== '' ? parseInt(ageYears, 10) : undefined;
       const newPat = await store.registerPatient({
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
-        age_category: ageCategory,
+        age_years: parsedAge,
+        raw_age_input: rawAgeInput.trim() || undefined,
         gender,
         email: email.trim() || undefined,
         address: address.trim() || undefined,
@@ -137,10 +142,12 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     e.preventDefault();
     if (!selectedPatient || !isSuperuser) return;
     try {
+      const parsedAge = ageYears.trim() !== '' ? parseInt(ageYears, 10) : undefined;
       const updated = store.updatePatient(selectedPatient.id, {
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
-        age_category: ageCategory,
+        age_years: parsedAge,
+        raw_age_input: rawAgeInput.trim() || undefined,
         gender,
         email: email.trim() || undefined,
         address: address.trim() || undefined,
@@ -253,8 +260,13 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                       <span className="code-tag">{pat.patient_number}</span>
                       <span className="badge badge-neutral" style={{ fontSize: '0.7rem' }}>
-                        {pat.gender} • {pat.age_category || (pat.age_years ? `${pat.age_years} yrs` : 'Age N/A')}
+                        {pat.gender} • {pat.age_years !== undefined && pat.age_years !== null ? `${pat.age_years} yrs` : (pat.raw_age_input || pat.age_category || 'Age N/A')}
                       </span>
+                      {pat.manual_review_required && (
+                        <span className="badge badge-warning" style={{ fontSize: '0.65rem', marginLeft: '0.25rem' }}>
+                          Review
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontWeight: 700, fontSize: '0.95rem', marginTop: '0.35rem' }}>
                       {pat.full_name}
@@ -299,11 +311,18 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       {selectedPatient.patient_number}
                     </span>
                     <span className="badge badge-info">{selectedPatient.gender}</span>
-                    {selectedPatient.age_category ? (
-                      <span className="badge badge-neutral">{selectedPatient.age_category}</span>
-                    ) : selectedPatient.age_years ? (
+                    {selectedPatient.age_years !== undefined && selectedPatient.age_years !== null ? (
                       <span className="badge badge-neutral">{selectedPatient.age_years} Years</span>
-                    ) : null}
+                    ) : selectedPatient.raw_age_input ? (
+                      <span className="badge badge-neutral">{selectedPatient.raw_age_input}</span>
+                    ) : selectedPatient.age_category ? (
+                      <span className="badge badge-neutral">{selectedPatient.age_category}</span>
+                    ) : (
+                      <span className="badge badge-neutral">Age N/A</span>
+                    )}
+                    {selectedPatient.manual_review_required && (
+                      <span className="badge badge-warning">Needs Age Review</span>
+                    )}
                   </div>
                   <h3 style={{ fontSize: '1.45rem', fontWeight: 800 }}>{selectedPatient.full_name}</h3>
                   <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -487,16 +506,16 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Age Category *</label>
-                    <select
-                      value={ageCategory}
-                      onChange={(e) => setAgeCategory(e.target.value as 'Adult' | 'Child')}
-                      className="form-select"
-                      required
-                    >
-                      <option value="Adult">Adult</option>
-                      <option value="Child">Child</option>
-                    </select>
+                    <label className="form-label">Age in Years (Optional)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="150"
+                      placeholder="e.g. 25"
+                      value={ageYears}
+                      onChange={(e) => setAgeYears(e.target.value)}
+                      className="form-input"
+                    />
                   </div>
                 </div>
 
@@ -702,16 +721,16 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Age Category *</label>
-                    <select
-                      value={ageCategory}
-                      onChange={(e) => setAgeCategory(e.target.value as 'Adult' | 'Child')}
-                      className="form-select"
-                      required
-                    >
-                      <option value="Adult">Adult</option>
-                      <option value="Child">Child</option>
-                    </select>
+                    <label className="form-label">Age in Years (Optional)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="150"
+                      placeholder="e.g. 25"
+                      value={ageYears}
+                      onChange={(e) => setAgeYears(e.target.value)}
+                      className="form-input"
+                    />
                   </div>
                 </div>
 

@@ -21,13 +21,15 @@ export const DiagnosticReportModal: React.FC<DiagnosticReportModalProps> = ({
   const allResults = propResults || store.getTestResults();
   const patient = propPatient || visit.patient;
 
-  const ageDisplay = patient?.age_category === 'Adult'
-    ? 'Ad'
-    : patient?.age_category === 'Child'
-    ? 'Child'
-    : patient?.age_years
+  const ageDisplay = patient?.age_years !== null && patient?.age_years !== undefined
     ? `${patient.age_years} yrs`
-    : 'N/A';
+    : patient?.raw_age_input
+      ? patient.raw_age_input
+      : patient?.age_category === 'Adult'
+        ? 'Ad'
+        : patient?.age_category === 'Child'
+          ? 'Child'
+          : 'N/A';
 
   // Gather clinical comments from results or visit notes
   const visitComments = (visit.ordered_tests

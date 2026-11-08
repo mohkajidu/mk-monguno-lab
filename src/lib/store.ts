@@ -392,11 +392,15 @@ class Store {
   public searchPatients(query: string): Patient[] {
     const q = query.trim().toLowerCase();
     if (!q) return [...this.patients];
+    const isNum = /^\d+$/.test(q);
+    const numVal = isNum ? parseInt(q, 10) : null;
     return this.patients.filter(
       (p) =>
         p.patient_number.toLowerCase().includes(q) ||
         p.full_name.toLowerCase().includes(q) ||
-        (p.phone && p.phone.toLowerCase().includes(q))
+        (p.phone && p.phone.toLowerCase().includes(q)) ||
+        (p.raw_age_input && p.raw_age_input.toLowerCase().includes(q)) ||
+        (numVal !== null && p.age_years === numVal)
     );
   }
 
@@ -436,13 +440,14 @@ class Store {
     const result = await rpcRegisterPatient({
       fullName: data.full_name,
       gender: data.gender,
-      dateOfBirth: data.date_of_birth ?? null,
       ageYears: data.age_years ?? null,
-      ageCategory: data.age_category ?? null,
       phone: data.phone ?? null,
       email: data.email ?? null,
       address: data.address ?? null,
       emergencyContact: data.emergency_contact ?? null,
+      rawAgeInput: data.raw_age_input ?? null,
+      manualReviewRequired: data.manual_review_required ?? false,
+      historicalTestsRequested: data.historical_tests_requested ?? null,
     });
 
     if (result.error || !result.data) {
@@ -459,7 +464,7 @@ class Store {
     this.logAudit('REGISTER_PATIENT', 'patients', insertedPatient.id, undefined, {
       patient_number: insertedPatient.patient_number,
       full_name: insertedPatient.full_name,
-      age_category: insertedPatient.age_category,
+      age_years: insertedPatient.age_years,
     });
     this.notify();
     return insertedPatient;
@@ -566,6 +571,9 @@ class Store {
           gender: (p.gender as GenderType) || 'Unknown',
           date_of_birth: p.date_of_birth ? String(p.date_of_birth) : undefined,
           age_years: p.age_years !== null && p.age_years !== undefined ? Number(p.age_years) : undefined,
+          raw_age_input: p.raw_age_input ? String(p.raw_age_input) : undefined,
+          manual_review_required: Boolean(p.manual_review_required),
+          original_excel_number: p.original_excel_number ? String(p.original_excel_number) : undefined,
           age_category: (p.age_category as 'Adult' | 'Child') || (p.age_years && Number(p.age_years) < 18 ? 'Child' : 'Adult'),
           phone: p.phone ? String(p.phone) : undefined,
           email: p.email ? String(p.email) : undefined,
@@ -1178,7 +1186,7 @@ class Store {
     }
     // Refresh visit too since balance changed
     const payment = this.payments.find((p) => p.id === paymentId);
-    if (payment) {
+    if (payment && payment.visit_id) {
       const { data: visitRow } = await supabase.from('patient_visits').select('*').eq('id', payment.visit_id).single();
       if (visitRow) {
         const vIdx = this.visits.findIndex((v) => v.id === payment.visit_id);

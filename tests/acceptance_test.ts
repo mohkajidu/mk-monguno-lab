@@ -31,7 +31,7 @@ const mockDbTransfers = new Map<string, any>();
 const mockDbClosings = new Map<string, any>();
 const mockDbResults = new Map<string, any>();
 const mockDbStaffProfiles = new Map<string, any>();
-let mockNextPatientSeq = 1001;
+let mockNextPatientSeq = 963;
 let mockNextVisitSeq = 5001;
 let mockAuthSession: any = { user: { id: 'staff-admin-01', email: 'director@mkmongunolab.ng' } };
 let mockRpcFailure: string | null = null;
@@ -74,8 +74,7 @@ const createMockSupabase = () => ({
       return { data: null, error: { message: mockRpcFailure } };
     }
     if (fnName === 'allocate_next_patient_number') {
-      const year = new Date().getFullYear();
-      const num = `MKM-${year}-${String(mockNextPatientSeq++).padStart(4, '0')}`;
+      const num = String(mockNextPatientSeq++);
       return { data: num, error: null };
     }
     if (fnName === 'register_patient') {
@@ -101,13 +100,16 @@ const createMockSupabase = () => ({
       }
 
       const patientId = 'pat-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
-      const patientNum = `MKM-${year}-${String(mockNextPatientSeq++).padStart(4, '0')}`;
+      const patientNum = String(mockNextPatientSeq++);
       const patientRecord = {
         id: patientId,
         patient_number: patientNum,
         full_name: args.p_full_name.trim(),
-        date_of_birth: args.p_date_of_birth || null,
+        date_of_birth: null,
         age_years: args.p_age_years ?? null,
+        raw_age_input: args.p_raw_age_input ?? null,
+        manual_review_required: args.p_manual_review_required ?? false,
+        age_category: null,
         gender: args.p_gender || 'Unknown',
         phone: args.p_phone || null,
         email: args.p_email || null,
@@ -853,7 +855,8 @@ await runTest('Patient Registration: Atomic RPC registration and sequential form
   });
 
   assert.ok(patient1.id, 'Patient must have unique database ID');
-  assert.match(patient1.patient_number, /^MKM-\d{4}-\d+$/, 'Patient number must match format MKM-YYYY-SEQ');
+  assert.match(patient1.patient_number, /^\d+$/, 'Patient number must be a bare unpadded integer');
+  assert.strictEqual(patient1.patient_number, '963', 'First allocated patient number must be exactly 963');
 
   patient2 = await store.registerPatient({
     full_name: 'Synthetic Test Patient Beta',
@@ -862,6 +865,7 @@ await runTest('Patient Registration: Atomic RPC registration and sequential form
     age_years: 28,
   });
 
+  assert.strictEqual(patient2.patient_number, '964', 'Second allocated patient number must be exactly 964');
   assert.notEqual(patient1.patient_number, patient2.patient_number, 'Sequential patient numbers must be distinct');
 });
 

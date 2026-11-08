@@ -77,12 +77,16 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
   const filteredPatientsList = patients.filter((p) => {
     const q = patientSearchQuery.trim().toLowerCase();
     if (!q) return true;
+    const isNum = /^\d+$/.test(q);
+    const numVal = isNum ? parseInt(q, 10) : null;
     return (
       p.full_name.toLowerCase().includes(q) ||
       p.patient_number.toLowerCase().includes(q) ||
-      (p.phone && p.phone.toLowerCase().includes(q))
+      (p.phone && p.phone.toLowerCase().includes(q)) ||
+      (p.raw_age_input && p.raw_age_input.toLowerCase().includes(q)) ||
+      (numVal !== null && p.age_years === numVal)
     );
-  }).slice(0, 15);
+  }).slice(0, 50);
 
   const filteredAvailableTests = availableTests.filter((t) => {
     const q = testCatalogueSearch.trim().toLowerCase();
@@ -655,7 +659,7 @@ export const VisitOrderManager: React.FC<VisitOrderManagerProps> = ({
                                   </span>
                                 </div>
                                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                  📞 {p.phone || 'No phone'} • Category: {p.age_category || (p.age_years && p.age_years < 18 ? 'Child' : 'Adult')}
+                                  📞 {p.phone || 'No phone'} • Age: {p.age_years !== undefined && p.age_years !== null ? `${p.age_years} yrs` : (p.raw_age_input || p.age_category || 'N/A')}
                                 </div>
                               </div>
                               <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--cyan-accent)' }}>

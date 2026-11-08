@@ -67,8 +67,9 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
   const filteredPayments = payments.filter((p) => {
     const matchesSearch =
       p.receipt_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.patient?.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.patient?.patient_number.toLowerCase().includes(searchQuery.toLowerCase());
+      (p.patient?.full_name && p.patient.full_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (p.patient?.patient_number && p.patient.patient_number.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (p.notes && p.notes.toLowerCase().includes(searchQuery.toLowerCase()));
     const matchesMethod =
       methodFilter === 'all' ||
       p.payment_method === methodFilter ||
@@ -372,7 +373,11 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                         {p.payment_method === 'Transfer' || p.payment_method === 'Bank Transfer' ? (
                           p.transfer_verification?.status === 'verified' ? (
                             <span className="badge badge-success">
-                              <CheckCircle2 size={12} /> Bank Confirmed
+                              <CheckCircle2 size={12} /> Bank Verified
+                            </span>
+                          ) : p.transfer_verification?.status === 'staff_confirmed' ? (
+                            <span className="badge badge-info" style={{ backgroundColor: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
+                              <CheckCircle2 size={12} /> Staff Confirmed (Counter)
                             </span>
                           ) : p.transfer_verification?.status === 'discrepancy' ? (
                             <span className="badge badge-danger">
@@ -568,7 +573,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                         style={{
                           color:
                             (parseFloat(cashSplitAmount) || 0) + (parseFloat(transferSplitAmount) || 0) >
-                            activeVisitForPay.balance_amount
+                              activeVisitForPay.balance_amount
                               ? 'var(--rose-danger)'
                               : 'var(--emerald-accent)',
                         }}
@@ -656,11 +661,11 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Patient Name:</span>
-                  <strong>{selectedReceiptForPrint.patient?.full_name}</strong>
+                  <strong>{selectedReceiptForPrint.patient?.full_name || 'Archived / Unlinked'}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Patient ID:</span>
-                  <span>{selectedReceiptForPrint.patient?.patient_number}</span>
+                  <span>{selectedReceiptForPrint.patient?.patient_number || 'N/A'}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Payment Method:</span>

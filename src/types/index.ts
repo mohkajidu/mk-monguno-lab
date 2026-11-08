@@ -40,6 +40,10 @@ export interface Patient {
   full_name: string;
   date_of_birth?: string;
   age_years?: number;
+  raw_age_input?: string;
+  manual_review_required?: boolean;
+  original_excel_number?: string;
+  historical_tests_requested?: string;
   age_category?: 'Adult' | 'Child';
   gender: GenderType;
   phone?: string;
@@ -124,8 +128,8 @@ export type PaymentMethod = 'Cash' | 'Transfer' | 'Bank Transfer';
 export interface Payment {
   id: string;
   receipt_number: string;
-  visit_id: string;
-  patient_id: string;
+  visit_id?: string | null;
+  patient_id?: string | null;
   amount: number;
   payment_method: PaymentMethod;
   receiving_staff_id: string;
@@ -141,7 +145,7 @@ export interface Payment {
   patient?: Patient;
 }
 
-export type TransferStatus = 'pending' | 'verified' | 'discrepancy';
+export type TransferStatus = 'pending' | 'verified' | 'staff_confirmed' | 'discrepancy';
 
 export interface TransferVerification {
   id: string;

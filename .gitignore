@@ -49,3 +49,9 @@ supabase/SECURITY_MIGRATION_REVIEW.md
 *.dump
 *.backup
 *.credentials
+
+# Scratch and temporary directories
+scratch/
+
+# Audit and migration archive packages
+*.zip

@@ -265,13 +265,14 @@ export async function deactivateStaffProfile(id: string): Promise<RpcResult<Staf
 export interface RegisterPatientParams {
   fullName: string;
   gender?: string;
-  dateOfBirth?: string | null;
   ageYears?: number | null;
-  ageCategory?: 'Adult' | 'Child' | null;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
   emergencyContact?: string | null;
+  rawAgeInput?: string | null;
+  manualReviewRequired?: boolean;
+  historicalTestsRequested?: string | null;
 }
 
 /** Register a patient atomically via RPC */
@@ -281,13 +282,14 @@ export async function registerPatient(params: RegisterPatientParams): Promise<Rp
   const { data, error } = await client.rpc('register_patient', {
     p_full_name: params.fullName,
     p_gender: params.gender ?? 'Unknown',
-    p_date_of_birth: params.dateOfBirth ?? null,
     p_age_years: params.ageYears ?? null,
     p_phone: params.phone ?? null,
     p_email: params.email ?? null,
     p_address: params.address ?? null,
     p_emergency_contact: params.emergencyContact ?? null,
-    p_age_category: params.ageCategory ?? null,
+    p_raw_age_input: params.rawAgeInput ?? null,
+    p_manual_review_required: params.manualReviewRequired ?? false,
+    p_historical_tests_requested: params.historicalTestsRequested ?? null,
   });
   if (error) {
     return { data: null, error: new Error('Patient registration failed: ' + error.message) };
@@ -465,7 +467,7 @@ export async function submitDailyClosing(
     p_actual_transfer: actualTransfer,
   });
   if (error) {
-    return { data: null, error: new Error('Daily closing failed: ' + error.message) }; 
+    return { data: null, error: new Error('Daily closing failed: ' + error.message) };
   }
   return { data: data as unknown as string, error: null };
 }
