@@ -7,7 +7,6 @@ import type {
   TestPriceHistory,
   OrderedTest,
   Payment,
-  TransferVerification,
   DailyClosing,
   ClosingCorrection,
   TestResult,
@@ -23,7 +22,6 @@ import {
   recordLabPayment as rpcRecordLabPayment,
   recordSplitPayment as rpcRecordSplitPayment,
   cancelLabPayment as rpcCancelLabPayment,
-  verifyTransferGateway as rpcVerifyTransferGateway,
   submitDailyClosing as rpcSubmitDailyClosing,
   verifyDailyClosing as rpcVerifyDailyClosing,
   reconcileDailyClosing as rpcReconcileDailyClosing,
@@ -52,7 +50,6 @@ const STORAGE_KEYS = {
   PRICE_HISTORY: 'mk_lab_price_history',
   ORDERED_TESTS: 'mk_lab_ordered_tests',
   PAYMENTS: 'mk_lab_payments',
-  TRANSFERS: 'mk_lab_transfers',
   CLOSINGS: 'mk_lab_closings',
   CLOSING_CORRECTIONS: 'mk_lab_closing_corrections',
   RESULTS: 'mk_lab_results',
@@ -132,7 +129,6 @@ class Store {
   private priceHistory: TestPriceHistory[] = [];
   private orderedTests: OrderedTest[] = [];
   private payments: Payment[] = [];
-  private transfers: TransferVerification[] = [];
   private closings: DailyClosing[] = [];
   private closingCorrections: ClosingCorrection[] = [];
   private results: TestResult[] = [];
@@ -160,7 +156,6 @@ class Store {
       this.priceHistory = this.getItem(STORAGE_KEYS.PRICE_HISTORY, []);
       this.orderedTests = this.getItem(STORAGE_KEYS.ORDERED_TESTS, []);
       this.payments = this.getItem(STORAGE_KEYS.PAYMENTS, []);
-      this.transfers = this.getItem(STORAGE_KEYS.TRANSFERS, []);
       this.closings = this.getItem(STORAGE_KEYS.CLOSINGS, []);
       this.closingCorrections = this.getItem(STORAGE_KEYS.CLOSING_CORRECTIONS, []);
       this.results = this.getItem(STORAGE_KEYS.RESULTS, []);
@@ -627,29 +622,21 @@ class Store {
   public async syncPaymentsFromSupabase(): Promise<void> {
     if (!isSupabaseReady() || !supabase) return;
     try {
-      const [payRes, tvRes] = await Promise.all([
-        supabase.from('payments').select('*').order('created_at', { ascending: false }),
-        supabase.from('transfer_verifications').select('*').order('created_at', { ascending: false }),
-      ]);
-      if (payRes.error) {
-        console.error('Failed to sync payments from Supabase:', payRes.error);
+      const { data, error } = await supabase
+        .from('payments')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) {
+        console.error('Failed to sync payments from Supabase:', error);
         return;
       }
-      if (payRes.data && payRes.data.length > 0) {
+      if (data && data.length > 0) {
         const map = new Map(this.payments.map((p) => [p.id, p]));
-        for (const p of payRes.data as Payment[]) {
+        for (const p of data as Payment[]) {
           map.set(p.id, { ...map.get(p.id), ...p });
         }
         this.payments = Array.from(map.values());
         this.setItem(STORAGE_KEYS.PAYMENTS, this.payments);
-      }
-      if (tvRes.data && tvRes.data.length > 0) {
-        const map = new Map(this.transfers.map((t) => [t.id, t]));
-        for (const t of tvRes.data as TransferVerification[]) {
-          map.set(t.id, { ...map.get(t.id), ...t });
-        }
-        this.transfers = Array.from(map.values());
-        this.setItem(STORAGE_KEYS.TRANSFERS, this.transfers);
       }
       this.notify();
     } catch (err) {
@@ -1072,12 +1059,11 @@ class Store {
     return this.getVisitById(visitId)!;
   }
 
-  // --- Payments & Transfer Verifications ---
+  // --- Payments ---
   public getPayments(): Payment[] {
     return this.payments.map((p) => ({
       ...p,
       patient: this.patients.find((pat) => pat.id === p.patient_id),
-      transfer_verification: this.transfers.find((t) => t.payment_id === p.id),
       receiving_staff_name: this.staff.find((s) => s.id === p.receiving_staff_id)?.full_name,
     }));
   }
@@ -1086,7 +1072,7 @@ class Store {
    * Record a single payment (Cash or Transfer).
    * When Supabase is configured and authenticated, delegates to record_lab_payment() RPC
    * which enforces: positive amount, valid method, not-post-closing, overpayment guard,
-   * automatic transfer_verifications row, and visit balance recalculation.
+   * and visit balance recalculation.
    * Falls back to local-only path only when Supabase is explicitly not configured
    * (i.e. development without .env credentials).
    */
@@ -1143,19 +1129,6 @@ class Store {
     // Sync local caches
     this.payments = this.payments.filter((p) => p.id !== newPaymentId);
     this.payments.unshift(payRow as Payment);
-
-    // If Transfer, refresh transfer_verifications
-    if (paymentMethod === 'Transfer' || paymentMethod === 'Bank Transfer') {
-      const { data: tvRows } = await supabase
-        .from('transfer_verifications')
-        .select('*')
-        .eq('payment_id', newPaymentId);
-      if (tvRows && tvRows.length > 0) {
-        this.transfers = this.transfers.filter((t) => t.payment_id !== newPaymentId);
-        this.transfers.unshift(tvRows[0] as TransferVerification);
-        this.setItem(STORAGE_KEYS.TRANSFERS, this.transfers);
-      }
-    }
 
     const idx = this.visits.findIndex((v) => v.id === visitId);
     if (idx !== -1) this.visits[idx] = { ...this.visits[idx], ...(visitRow as PatientVisit) };
@@ -1266,13 +1239,6 @@ class Store {
     const { data: transRow, error: transErr } = await supabase.from('payments').select('*').eq('id', transPayId).single();
     if (transErr) throw new Error(`Split payment succeeded but transfer payment refresh failed: ${transErr.message}`);
 
-    const { data: tvRows } = await supabase.from('transfer_verifications').select('*').eq('payment_id', transPayId);
-    if (tvRows && tvRows.length > 0) {
-      this.transfers = this.transfers.filter((t) => t.payment_id !== transPayId);
-      this.transfers.unshift(tvRows[0] as TransferVerification);
-      this.setItem(STORAGE_KEYS.TRANSFERS, this.transfers);
-    }
-
     const { data: visitRow, error: visitErr } = await supabase.from('patient_visits').select('*').eq('id', visitId).single();
     if (visitErr) throw new Error(`Split payment succeeded but visit refresh failed: ${visitErr.message}`);
 
@@ -1300,56 +1266,6 @@ class Store {
 
     this.notify();
     return { cashPayment, transferPayment };
-  }
-
-  /**
-   * Verify a bank transfer (superuser only).
-   * Calls verify_transfer_gateway() RPC which derives the superuser identity
-   * from auth.uid() — no service-role key is needed.
-   * Falls back to local-only update when Supabase is not configured.
-   */
-  public async verifyTransfer(
-    paymentId: string,
-    status: 'verified' | 'discrepancy',
-    bankReference?: string,
-    notes?: string
-  ): Promise<TransferVerification> {
-    if (this.currentStaff?.role !== 'superuser') {
-      throw new Error('Unauthorized: Only superusers can verify bank transfers.');
-    }
-    const idx = this.transfers.findIndex((t) => t.payment_id === paymentId);
-    if (!isSupabaseReady() || !supabase) {
-      throw new Error('Supabase client is not configured or authenticated. Transfer verification requires an authoritative database connection.');
-    }
-
-    const result = await rpcVerifyTransferGateway(
-      paymentId,
-      status,
-      bankReference ?? '',
-      notes ?? '',
-    );
-    if (result.error) throw result.error;
-
-    // Refresh local cache from DB
-    const { data: tvRow } = await supabase
-      .from('transfer_verifications')
-      .select('*')
-      .eq('payment_id', paymentId)
-      .single();
-    if (tvRow) {
-      this.transfers[idx] = tvRow as TransferVerification;
-      this.setItem(STORAGE_KEYS.TRANSFERS, this.transfers);
-    }
-    this.logAudit('VERIFY_TRANSFER', 'transfer_verifications', this.transfers[idx].id, undefined, { status, bank_reference: bankReference });
-    this.notify();
-    return this.transfers[idx];
-  }
-
-  public getTransferVerifications(): Array<TransferVerification & { payment?: Payment }> {
-    return this.transfers.map((t) => ({
-      ...t,
-      payment: this.payments.find((p) => p.id === t.payment_id),
-    }));
   }
 
   // --- Daily Closings ---

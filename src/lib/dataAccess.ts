@@ -423,31 +423,6 @@ export async function cancelLabPayment(
 }
 
 /**
- * Verify a transfer via the gateway RPC (superuser only).
- * SQL signature: verify_transfer_gateway(p_payment_id uuid, p_status text,
- *   p_bank_ref text, p_notes text) RETURNS void
- */
-export async function verifyTransferGateway(
-  paymentId: string,
-  status: 'verified' | 'discrepancy',
-  bankReference: string,
-  notes: string,
-): Promise<RpcResult<null>> {
-  const client = getClient();
-  await assertAuthenticated();
-  const { error } = await client.rpc('verify_transfer_gateway', {
-    p_payment_id: paymentId,
-    p_status: status,
-    p_bank_ref: bankReference,
-    p_notes: notes,
-  });
-  if (error) {
-    return { data: null, error: new Error('Transfer verification failed: ' + error.message) };
-  }
-  return { data: null, error: null };
-}
-
-/**
  * Submit a daily closing.
  * SQL signature: submit_daily_closing(p_staff_id uuid, p_physical_cash numeric,
  *   p_business_date date, p_actual_transfer numeric DEFAULT 0) RETURNS uuid

@@ -99,7 +99,6 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
   const patients = store.getPatients();
   const visits = store.getVisits();
   const payments = store.getPayments();
-  const transferQueue = store.getTransferVerifications();
   const closings = store.getDailyClosings();
   const staffList = store.getStaffMembers();
   const allResults = store.getTestResults();
@@ -124,10 +123,6 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
       .map((p) => p.amount)
   );
   const totalReceived = sumMoney(totalCash, totalTransfers);
-  const pendingTransfers = transferQueue.filter((t) => t.status === 'pending').length;
-  const verifiedTransfers = transferQueue.filter((t) => t.status === 'verified').length;
-  const staffConfirmedTransfers = transferQueue.filter((t) => t.status === 'staff_confirmed').length;
-  const discrepancyTransfers = transferQueue.filter((t) => t.status === 'discrepancy').length;
   const todayDate = getBusinessDate(settings.business_day_cutoff_hour);
   const activePatientsWithBalance = visits.filter((v) => v.balance_amount > 0).length;
 
@@ -215,7 +210,7 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
             Superuser Financial Overview & Reports
           </h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-            Consolidated laboratory revenue, staff collections, clinical reviews, transfer verification, and closing reconciliation.
+            Consolidated laboratory revenue, staff collections, clinical reviews, and closing reconciliation.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -286,11 +281,7 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
           value={formatCurrency(totalTransfers, settings.currency_symbol)}
           icon={CreditCard}
           color="var(--purple-accent)"
-          sub={
-            pendingTransfers > 0
-              ? `${pendingTransfers} pending bank check (${staffConfirmedTransfers} staff confirmed)`
-              : `${staffConfirmedTransfers} counter confirmed`
-          }
+          sub="Direct bank transfers recorded"
         />
         <StatCard
           label="Outstanding Balances"
@@ -305,13 +296,6 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
           icon={FlaskConical}
           color={pendingReviewResults.length > 0 ? 'var(--rose-danger)' : 'var(--text-muted)'}
           sub={pendingReviewResults.length > 0 ? 'Requires superuser approval' : 'All results released'}
-        />
-        <StatCard
-          label="Transfer Discrepancies"
-          value={discrepancyTransfers}
-          icon={AlertCircle}
-          color="var(--rose-danger)"
-          sub={`${verifiedTransfers} bank verified, ${staffConfirmedTransfers} counter confirmed`}
         />
       </div>
 
@@ -541,10 +525,10 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                     <td>
                       <span
                         className={`badge ${row.outstandingCash === 0
-                            ? 'badge-success'
-                            : row.outstandingCash > 0
-                              ? 'badge-warning'
-                              : 'badge-danger'
+                          ? 'badge-success'
+                          : row.outstandingCash > 0
+                            ? 'badge-warning'
+                            : 'badge-danger'
                           }`}
                         style={{ fontFamily: 'var(--font-mono)' }}
                       >
@@ -692,8 +676,8 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                       <td>
                         <span
                           className={`badge ${p.payment_method === 'Cash'
-                              ? 'badge-success'
-                              : 'badge-purple'
+                            ? 'badge-success'
+                            : 'badge-purple'
                             }`}
                           style={{
                             background: p.payment_method === 'Cash' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(147, 51, 234, 0.15)',
@@ -710,25 +694,8 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
                       <td>
                         {p.is_cancelled ? (
                           <span className="badge badge-danger">Cancelled</span>
-                        ) : p.payment_method === 'Cash' ? (
-                          <span className="badge badge-success">Completed</span>
-                        ) : p.transfer_verification?.status === 'verified' ? (
-                          <span className="badge badge-success">Verified</span>
-                        ) : p.transfer_verification?.status === 'staff_confirmed' ? (
-                          <span
-                            className="badge badge-info"
-                            style={{
-                              backgroundColor: 'rgba(59, 130, 246, 0.15)',
-                              color: '#3b82f6',
-                              border: '1px solid rgba(59, 130, 246, 0.3)',
-                            }}
-                          >
-                            Staff Confirmed
-                          </span>
-                        ) : p.transfer_verification?.status === 'discrepancy' ? (
-                          <span className="badge badge-danger">Discrepancy</span>
                         ) : (
-                          <span className="badge badge-warning">Pending Verification</span>
+                          <span className="badge badge-success">Completed</span>
                         )}
                       </td>
                     </tr>

@@ -4,10 +4,6 @@ import {
   DollarSign,
   Printer,
   Search,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { store } from '../../lib/store';
@@ -23,9 +19,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
   visitForPaymentModal,
   onClosePaymentModal,
 }) => {
-  const currentStaff = store.getCurrentStaff();
   const settings = store.getSettings();
-  const isSuperuser = currentStaff?.role === 'superuser';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [methodFilter, setMethodFilter] = useState<string>('all');
@@ -42,21 +36,7 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
   const [paymentNotes, setPaymentNotes] = useState('');
   const [recordError, setRecordError] = useState<string | null>(null);
 
-  // Transfer Verification Queue Modal (Superuser Only)
-  const [selectedTransferForVerify, setSelectedTransferForVerify] = useState<any | null>(null);
-  const [bankReference, setBankReference] = useState('');
-  const [verifyNotes, setVerifyNotes] = useState('');
-  const [verifyStatus, setVerifyStatus] = useState<'verified' | 'discrepancy'>('verified');
-
   const payments = store.getPayments();
-  const transferQueue = store.getTransferVerifications();
-
-  // Outstanding transfers requiring superuser bank statement review (pending or staff_confirmed)
-  const outstandingTransferQueue = transferQueue.filter(
-    (t) => t.status === 'pending' || t.status === 'staff_confirmed'
-  );
-  const pendingCount = transferQueue.filter((t) => t.status === 'pending').length;
-  const staffConfirmedCount = transferQueue.filter((t) => t.status === 'staff_confirmed').length;
 
   // Update when prop changes
   React.useEffect(() => {
@@ -148,30 +128,6 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
     }
   };
 
-  const handleOpenTransferVerify = (transfer: any) => {
-    setSelectedTransferForVerify(transfer);
-    setBankReference(transfer.bank_reference || '');
-    setVerifyNotes(transfer.notes || '');
-    setVerifyStatus(transfer.status === 'discrepancy' ? 'discrepancy' : 'verified');
-  };
-
-  const handleCommitTransferVerification = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedTransferForVerify) return;
-
-    try {
-      await store.verifyTransfer(
-        selectedTransferForVerify.payment_id,
-        verifyStatus,
-        bankReference.trim() || undefined,
-        verifyNotes.trim() || undefined
-      );
-      setSelectedTransferForVerify(null);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Verification failed.');
-    }
-  };
-
   const handlePrint = () => {
     window.print();
   };
@@ -193,130 +149,10 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
         <div>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 800 }}>Payment Recording & Receipts</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-            Cash and Bank Transfer collections with instant receipt generation and superuser verification queue.
+            Cash and Bank Transfer collections with instant receipt generation.
           </p>
         </div>
-
-        {/* Superuser Transfer Verification Badge */}
-        {isSuperuser && (
-          <div
-            style={{
-              padding: '0.45rem 0.85rem',
-              background: 'var(--purple-accent)',
-              borderRadius: 'var(--radius-md)',
-              color: '#fff',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <ShieldCheck size={16} />
-            <span>
-              Transfers Awaiting Verification: {outstandingTransferQueue.length}
-              {outstandingTransferQueue.length > 0 && (
-                <span style={{ opacity: 0.9, fontWeight: 500, fontSize: '0.75rem', marginLeft: '0.35rem' }}>
-                  ({pendingCount > 0 ? `${pendingCount} pending` : ''}
-                  {pendingCount > 0 && staffConfirmedCount > 0 ? ', ' : ''}
-                  {staffConfirmedCount > 0 ? `${staffConfirmedCount} counter confirmed` : ''})
-                </span>
-              )}
-            </span>
-          </div>
-        )}
       </div>
-
-      {/* Superuser Transfer Verification Queue Banner — Excluded from print */}
-      {isSuperuser && outstandingTransferQueue.length > 0 && (
-        <div
-          className="glass-panel no-print"
-          style={{
-            padding: '1.25rem',
-            marginBottom: '1.5rem',
-            border: '1px solid rgba(168, 85, 247, 0.4)',
-            background: 'rgba(168, 85, 247, 0.08)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Clock size={16} style={{ color: 'var(--purple-accent)' }} />
-              Superuser Transfer Verification Queue ({outstandingTransferQueue.length} Awaiting Bank Confirmation)
-            </h3>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.85rem' }}>
-            {outstandingTransferQueue.map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  padding: '0.85rem',
-                  background: 'var(--bg-card)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-light)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                      {item.payment?.receipt_number}
-                    </span>
-                    {item.status === 'staff_confirmed' ? (
-                      <span
-                        className="badge badge-info"
-                        style={{
-                          fontSize: '0.68rem',
-                          padding: '0.15rem 0.45rem',
-                          backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                          color: '#3b82f6',
-                          border: '1px solid rgba(59, 130, 246, 0.3)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                        }}
-                      >
-                        <CheckCircle2 size={10} /> Staff Confirmed at Counter
-                      </span>
-                    ) : (
-                      <span
-                        className="badge badge-warning"
-                        style={{
-                          fontSize: '0.68rem',
-                          padding: '0.15rem 0.45rem',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                        }}
-                      >
-                        <Clock size={10} /> Pending Verification
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    Amount: <strong>{formatCurrency(item.payment?.amount || 0, settings.currency_symbol)}</strong>
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    Received by: {item.payment?.receiving_staff_name} • {item.payment?.business_date}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => handleOpenTransferVerify(item)}
-                  className="btn btn-primary btn-sm"
-                  title="Verify against bank statement"
-                >
-                  <ShieldCheck size={13} />
-                  <span>Verify</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Filter Row — Excluded from print */}
       <div
@@ -379,14 +215,13 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                 <th>Method</th>
                 <th>Receiving Staff</th>
                 <th>Business Date</th>
-                {isSuperuser && <th>Transfer Verification</th>}
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
                     No payment transactions recorded. Record payments directly from Patient Visits.
                   </td>
                 </tr>
@@ -414,31 +249,6 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                     </td>
                     <td style={{ fontSize: '0.85rem' }}>{p.receiving_staff_name || 'Staff Member'}</td>
                     <td style={{ fontSize: '0.82rem' }}>{p.business_date}</td>
-                    {isSuperuser && (
-                      <td>
-                        {p.payment_method === 'Transfer' || p.payment_method === 'Bank Transfer' ? (
-                          p.transfer_verification?.status === 'verified' ? (
-                            <span className="badge badge-success">
-                              <CheckCircle2 size={12} /> Bank Verified
-                            </span>
-                          ) : p.transfer_verification?.status === 'staff_confirmed' ? (
-                            <span className="badge badge-info" style={{ backgroundColor: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-                              <CheckCircle2 size={12} /> Staff Confirmed (Counter)
-                            </span>
-                          ) : p.transfer_verification?.status === 'discrepancy' ? (
-                            <span className="badge badge-danger">
-                              <AlertCircle size={12} /> Discrepancy
-                            </span>
-                          ) : (
-                            <span className="badge badge-warning">
-                              <Clock size={12} /> Pending Verification
-                            </span>
-                          )
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>N/A (Cash)</span>
-                        )}
-                      </td>
-                    )}
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                         <button
@@ -449,22 +259,6 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                           <Printer size={13} />
                           <span>Receipt</span>
                         </button>
-                        {isSuperuser && (p.payment_method === 'Transfer' || p.payment_method === 'Bank Transfer') && (() => {
-                          const tv = p.transfer_verification || transferQueue.find((t) => t.payment_id === p.id);
-                          if (!tv) return null;
-                          const isVerified = tv.status === 'verified';
-                          const isDiscrepancy = tv.status === 'discrepancy';
-                          return (
-                            <button
-                              onClick={() => handleOpenTransferVerify({ ...tv, payment: p })}
-                              className={`btn btn-sm ${isDiscrepancy ? 'btn-danger' : isVerified ? 'btn-secondary' : 'btn-primary'}`}
-                              title={isVerified ? 'Re-inspect bank verification' : isDiscrepancy ? 'Review transfer discrepancy' : 'Verify against bank statement'}
-                            >
-                              <ShieldCheck size={13} />
-                              <span>{isVerified ? 'Verified' : isDiscrepancy ? 'Review' : 'Verify'}</span>
-                            </button>
-                          );
-                        })()}
                       </div>
                     </td>
                   </tr>
@@ -776,121 +570,6 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({
                 <span>Print Receipt</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Superuser Transfer Verification Decision Modal */}
-      {selectedTransferForVerify && (
-        <div className="modal-overlay" onClick={() => setSelectedTransferForVerify(null)}>
-          <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Superuser Transfer Verification</h3>
-              <button onClick={() => setSelectedTransferForVerify(null)} className="btn btn-secondary btn-sm">
-                <X size={15} />
-              </button>
-            </div>
-            <form onSubmit={handleCommitTransferVerification}>
-              <div className="modal-body">
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-                  Confirm receipt of bank transfer on official laboratory bank account statement.
-                </p>
-
-                {selectedTransferForVerify.payment && (
-                  <div
-                    style={{
-                      padding: '0.65rem 0.85rem',
-                      background: 'var(--bg-input)',
-                      borderRadius: 'var(--radius-sm)',
-                      marginBottom: '1rem',
-                      fontSize: '0.82rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                      <span className="code-tag">{selectedTransferForVerify.payment.receipt_number}</span>
-                      <strong style={{ color: 'var(--emerald-accent)', fontSize: '0.95rem' }}>
-                        {formatCurrency(selectedTransferForVerify.payment.amount, settings.currency_symbol)}
-                      </strong>
-                    </div>
-                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', marginBottom: '0.35rem' }}>
-                      Patient: {selectedTransferForVerify.payment.patient?.full_name || 'Patient'} • Staff: {selectedTransferForVerify.payment.receiving_staff_name} • {selectedTransferForVerify.payment.business_date}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Current Status:</span>
-                      {selectedTransferForVerify.status === 'staff_confirmed' ? (
-                        <span className="badge badge-info" style={{ fontSize: '0.68rem', backgroundColor: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-                          <CheckCircle2 size={10} /> Staff Confirmed at Counter
-                        </span>
-                      ) : selectedTransferForVerify.status === 'discrepancy' ? (
-                        <span className="badge badge-danger" style={{ fontSize: '0.68rem' }}>
-                          <AlertCircle size={10} /> Discrepancy
-                        </span>
-                      ) : selectedTransferForVerify.status === 'verified' ? (
-                        <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>
-                          <CheckCircle2 size={10} /> Bank Verified
-                        </span>
-                      ) : (
-                        <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>
-                          <Clock size={10} /> Pending Verification
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="form-group">
-                  <label className="form-label">Verification Decision *</label>
-                  <div className="grid-responsive-2" style={{ gap: '0.75rem' }}>
-                    <button
-                      type="button"
-                      onClick={() => setVerifyStatus('verified')}
-                      className={`btn ${verifyStatus === 'verified' ? 'btn-primary' : 'btn-secondary'}`}
-                    >
-                      <CheckCircle2 size={16} />
-                      <span>Verified (Bank Match)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVerifyStatus('discrepancy')}
-                      className={`btn ${verifyStatus === 'discrepancy' ? 'btn-danger' : 'btn-secondary'}`}
-                    >
-                      <AlertCircle size={16} />
-                      <span>Mark Discrepancy</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Bank Transaction Reference / Session ID</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. NIP/090267/REF889102"
-                    value={bankReference}
-                    onChange={(e) => setBankReference(e.target.value)}
-                    className="form-input"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Verification Notes</label>
-                  <textarea
-                    rows={2}
-                    placeholder="e.g. Confirmed on FirstBank business statement at 14:15"
-                    value={verifyNotes}
-                    onChange={(e) => setVerifyNotes(e.target.value)}
-                    className="form-textarea"
-                  />
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" onClick={() => setSelectedTransferForVerify(null)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Commit Verification
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

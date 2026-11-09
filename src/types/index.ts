@@ -140,24 +140,7 @@ export interface Payment {
   cancelled_reason?: string;
   cancelled_by?: string;
   created_at: string;
-  // Verification join
-  transfer_verification?: TransferVerification;
   patient?: Patient;
-}
-
-export type TransferStatus = 'pending' | 'verified' | 'staff_confirmed' | 'discrepancy';
-
-export interface TransferVerification {
-  id: string;
-  payment_id: string;
-  status: TransferStatus;
-  verified_by?: string;
-  verifier_name?: string;
-  verified_at?: string;
-  bank_reference?: string;
-  notes?: string;
-  created_at: string;
-  updated_at: string;
 }
 
 export type ClosingStatus = 'submitted' | 'approved' | 'investigating' | 'corrected';

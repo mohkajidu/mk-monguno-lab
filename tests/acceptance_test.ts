@@ -205,14 +205,6 @@ const createMockSupabase = () => ({
       visitRow.balance_amount = Math.max(0, visitRow.total_amount - visitRow.paid_amount);
       mockDbVisits.set(visitId, visitRow);
 
-      // If Transfer, add pending verification
-      if (paymentMethod === 'Transfer') {
-        const tvId = 'tv-' + Date.now();
-        mockDbTransfers.set(tvId, {
-          id: tvId, payment_id: payId, status: 'pending',
-          created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-        });
-      }
       return { data: payId, error: null };
     }
     if (fnName === 'cancel_lab_payment') {
@@ -437,12 +429,6 @@ const createMockSupabase = () => ({
         patient_id: visitRow.patient_id, amount: transferAmount, payment_method: 'Bank Transfer',
         receiving_staff_id: staffId, receiving_staff_name: staffName,
         business_date: businessDate, is_cancelled: false, created_at: new Date().toISOString(),
-      });
-      // Pending transfer verification
-      const tvId = 'tv-split-' + Date.now();
-      mockDbTransfers.set(tvId, {
-        id: tvId, payment_id: transferId, status: 'pending',
-        created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       });
       // Update visit balance
       visitRow.paid_amount = (visitRow.paid_amount || 0) + total;
@@ -1064,11 +1050,8 @@ await runTest('[MOCKED TEST] Payments: Split Payment (Cash + Transfer) atomic RP
   assert.equal(v.paid_amount, 5000, 'Total paid must now be 5000');
   assert.equal(v.balance_amount, 0, 'Balance must now be zero');
 
-  // Verify transfer verification queue has the transfer portion
-  const pendingTransfers = store.getTransferVerifications();
-  const linkedTransfer = pendingTransfers.find((t) => t.payment_id === splitResult.transferPayment.id);
-  assert.ok(linkedTransfer, 'Transfer portion must create pending verification in queue');
-  assert.equal(linkedTransfer.status, 'pending');
+  // Verify transfer verification queue is not populated
+  assert.equal(mockDbTransfers.size, 0, 'Transfer portion must not create verification records');
 });
 
 // Test 8: Overpayment Rejection
@@ -1082,27 +1065,16 @@ await runTest('Payments: Overpayment beyond outstanding balance is safely reject
   );
 });
 
-// Test 9: Transfer Verification Queue (Superuser Verification & Discrepancy Flagging)
-await runTest('[MOCKED TEST] Transfer Verification: Superuser verification and discrepancy handling', async () => {
-  store.setAuthenticatedStaff(adminProfile); // Superuser performs verification
-
-  const transfer = store.getTransferVerifications().find((t) => t.payment_id === splitResult.transferPayment.id)!;
-  assert.ok(transfer);
-
-  const verified = await store.verifyTransfer(transfer.payment_id, 'verified', 'STANBIC-REF-998822', 'Confirmed on bank statement');
-  assert.equal(verified.status, 'verified');
-  assert.equal(verified.bank_reference, 'STANBIC-REF-998822');
-
-  // Normal staff is blocked from verifying transfers
+// Test 9: Standalone Transfer Payment (No Verification Sidecar Created)
+await runTest('[MOCKED TEST] Payments: Standalone Transfer payment records directly without verification sidecar', async () => {
   store.setAuthenticatedStaff(deskProfile);
-  await assert.rejects(
-    async () => {
-      await store.verifyTransfer(transfer.payment_id, 'discrepancy');
-    },
-    /Unauthorized/,
-    'Normal staff must not be permitted to verify transfers'
-  );
-  store.setAuthenticatedStaff(adminProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Transfer payment test');
+  const pay = await store.recordPayment(visit.id, testLab.current_price, 'Transfer', 'Direct bank transfer');
+  assert.ok(pay.id, 'Transfer payment ID must be returned');
+  assert.equal(pay.payment_method, 'Transfer');
+  assert.equal(mockDbTransfers.size, 0, 'No verification records must be created for transfer payment');
 });
 
 // Test 10: Staff Daily Cash Closing (Blind Physical Cash Count)
@@ -2891,137 +2863,207 @@ await runTest('[P1-10] (MOCKED) Amendment: Superuser can perform authorized amen
 });
 
 // ==============================================================================
-// COUNTER TRANSFER VERIFICATION ACCEPTANCE SUITE (8 REQUIREMENTS)
+// POST-TRANSFER-VERIFICATION ACCEPTANCE SUITE (9 REQUIREMENTS)
 // ==============================================================================
 
-// CTV-1: Pending & Staff-Confirmed transfers appear in superuser outstanding queue
-await runTest('[CTV-1] Outstanding Queue: Pending and Staff-Confirmed transfers appear in superuser queue', async () => {
-  store.setAuthenticatedStaff(adminProfile);
-
+// 1. Cash payment recording still works
+await runTest('[TRANSFER-REMOVAL-1] Cash Payment: Cash payment recording functions normally', async () => {
+  store.setAuthenticatedStaff(deskProfile);
   const testPatient = store.getPatients()[0];
   const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
-  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'CTV-1 visit');
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Cash test visit');
 
-  const pay1Id = 'pay-pnd-' + Date.now();
-  const tvPndId = 'tv-pnd-' + Date.now();
-  mockDbPayments.set(pay1Id, {
-    id: pay1Id, receipt_number: 'REC-CTV-PND-01', visit_id: visit.id,
-    patient_id: testPatient.id, amount: 2500, payment_method: 'Transfer',
-    receiving_staff_id: deskProfile.id, receiving_staff_name: deskProfile.full_name,
-    business_date: new Date().toISOString().split('T')[0], is_cancelled: false, created_at: new Date().toISOString()
-  });
-  mockDbTransfers.set(tvPndId, {
-    id: tvPndId, payment_id: pay1Id, status: 'pending',
-    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-  });
-
-  const pay2Id = 'pay-sc-' + Date.now();
-  const tvScId = 'tv-sc-' + Date.now();
-  mockDbPayments.set(pay2Id, {
-    id: pay2Id, receipt_number: 'REC-CTV-SC-01', visit_id: visit.id,
-    patient_id: testPatient.id, amount: 3500, payment_method: 'Transfer',
-    receiving_staff_id: deskProfile.id, receiving_staff_name: deskProfile.full_name,
-    business_date: new Date().toISOString().split('T')[0], is_cancelled: false, created_at: new Date().toISOString()
-  });
-  mockDbTransfers.set(tvScId, {
-    id: tvScId, payment_id: pay2Id, status: 'staff_confirmed',
-    verified_by: deskProfile.id, verifier_name: deskProfile.full_name,
-    verified_at: new Date().toISOString(), bank_reference: 'REC-CTV-SC-01',
-    notes: 'Cashier confirmed bank transfer at counter',
-    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-  });
-
-  await store.syncPaymentsFromSupabase();
-
-  const allTv = store.getTransferVerifications();
-  const outstandingQueue = allTv.filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
-
-  assert.ok(outstandingQueue.some((t) => t.payment_id === pay1Id && t.status === 'pending'), 'Pending transfer must appear in outstanding queue');
-  assert.ok(outstandingQueue.some((t) => t.payment_id === pay2Id && t.status === 'staff_confirmed'), 'Staff-confirmed transfer must appear in outstanding queue');
+  const payAmt = Math.floor(visit.balance_amount / 2);
+  const cashPay = await store.recordPayment(visit.id, payAmt, 'Cash', 'Front desk cash collection');
+  assert.ok(cashPay.id, 'Cash payment ID must be returned');
+  assert.equal(cashPay.payment_method, 'Cash');
+  assert.equal(cashPay.amount, payAmt);
+  assert.ok(cashPay.receipt_number && cashPay.receipt_number.startsWith('REC-'), 'Receipt number must be generated');
 });
 
-// CTV-2: Verified transfers disappear from the outstanding queue
-await runTest('[CTV-2] Outstanding Queue: Verified transfers disappear from the outstanding queue', async () => {
+// 2. Transfer payment recording still works
+await runTest('[TRANSFER-REMOVAL-2] Transfer Payment: Direct transfer payment recording functions normally', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Transfer test visit');
+
+  const payAmt = Math.floor(visit.balance_amount / 2);
+  const transferPay = await store.recordPayment(visit.id, payAmt, 'Transfer', 'Customer bank transfer');
+  assert.ok(transferPay.id, 'Transfer payment ID must be returned');
+  assert.equal(transferPay.payment_method, 'Transfer');
+  assert.equal(transferPay.amount, payAmt);
+  assert.ok(transferPay.receipt_number && transferPay.receipt_number.startsWith('REC-'), 'Receipt number must be generated');
+});
+
+// 3. Split Cash + Transfer payments still work
+await runTest('[TRANSFER-REMOVAL-3] Split Payment: Atomic cash and transfer split recording functions normally', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Split test visit');
+
+  const half = Math.floor(visit.balance_amount / 2);
+  const rest = visit.balance_amount - half;
+  const splitResult = await store.recordSplitPayment(visit.id, half, rest, 'Split payment settlement');
+  assert.ok(splitResult.cashPayment, 'Cash leg must be recorded');
+  assert.ok(splitResult.transferPayment, 'Transfer leg must be recorded');
+  assert.equal(splitResult.cashPayment.payment_method, 'Cash');
+  assert.equal(splitResult.cashPayment.amount, half);
+  assert.equal(splitResult.transferPayment.amount, rest);
+  assert.notEqual(splitResult.cashPayment.receipt_number, splitResult.transferPayment.receipt_number, 'Receipt numbers must be distinct');
+});
+
+// 4. Visit balances update correctly
+await runTest('[TRANSFER-REMOVAL-4] Balance Update: Visit paid and balance amounts update correctly across payments', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Balance test visit');
+
+  const initialBalance = visit.balance_amount;
+  assert.equal(initialBalance, visit.total_amount);
+
+  const part1 = Math.floor(initialBalance / 3);
+  await store.recordPayment(visit.id, part1, 'Cash');
+  let v = store.getVisitById(visit.id)!;
+  assert.equal(v.paid_amount, part1, 'Paid amount must reflect cash payment');
+  assert.equal(v.balance_amount, initialBalance - part1, 'Balance must decrease by cash payment');
+
+  // Pay remaining via Split
+  const remaining = v.balance_amount;
+  const halfCash = Math.floor(remaining / 2);
+  const halfTransfer = remaining - halfCash;
+  await store.recordSplitPayment(visit.id, halfCash, halfTransfer);
+  v = store.getVisitById(visit.id)!;
+  assert.equal(v.paid_amount, initialBalance, 'Paid amount must equal total amount after full payment');
+  assert.equal(v.balance_amount, 0, 'Balance must be zero');
+});
+
+// 5. Receipt numbers and payment IDs remain correct
+await runTest('[TRANSFER-REMOVAL-5] Integrity: Payment IDs and receipt numbers are valid, unique, and distinct', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const allPayments = store.getPayments();
+  const receiptSet = new Set<string>();
+  const idSet = new Set<string>();
+
+  for (const p of allPayments) {
+    assert.ok(p.id && p.id.length > 0, 'Payment ID must not be empty');
+    assert.ok(p.receipt_number && p.receipt_number.length > 0, `Payment ${p.id} must have receipt number`);
+    assert.ok(!idSet.has(p.id), `Payment ID ${p.id} must be unique`);
+    assert.ok(!receiptSet.has(p.receipt_number), `Receipt number ${p.receipt_number} must be unique`);
+    idSet.add(p.id);
+    receiptSet.add(p.receipt_number);
+  }
+});
+
+// 6. Idempotent retries do not duplicate payments
+await runTest('[TRANSFER-REMOVAL-6] Idempotency: Retrying payment with duplicate receipt or existing nonce is safely rejected', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Idempotency test visit');
+
+  const existingReceipt = store.getPayments()[0]?.receipt_number;
+  assert.ok(existingReceipt, 'An existing receipt number must exist');
+
+  const half = Math.floor(visit.balance_amount / 2);
+  const rest = visit.balance_amount - half;
+
+  // Attempting split payment with an already-used receipt number must be rejected
+  const res = await (supabase as any).rpc('record_split_payment', {
+    p_visit_id: visit.id,
+    p_cash_amount: half,
+    p_transfer_amount: rest,
+    p_cash_receipt_number: existingReceipt,
+    p_transfer_receipt_number: 'REC-NEW-' + Date.now(),
+  });
+  assert.ok(res.error, 'Duplicate receipt number must cause RPC rejection');
+  assert.match(res.error.message, /duplicate|already processed/i);
+});
+
+// 7. New Transfer payments do not create verification records
+await runTest('[TRANSFER-REMOVAL-7] Verification Sidecar Removal: New transfer payments do not insert into transfer_verifications', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'No-verification test visit');
+
+  const countBefore = mockDbTransfers.size;
+
+  const part = Math.floor(visit.balance_amount / 3);
+  // Standalone Transfer
+  await store.recordPayment(visit.id, part, 'Transfer', 'Direct transfer without verification');
+  assert.equal(mockDbTransfers.size, countBefore, 'Standalone Transfer must not create verification records');
+
+  // Split Transfer
+  await store.recordSplitPayment(visit.id, part, part, 'Split without verification');
+  assert.equal(mockDbTransfers.size, countBefore, 'Split Transfer must not create verification records');
+});
+
+// 8. Existing historical verification records are not modified
+await runTest('[TRANSFER-REMOVAL-8] Historical Preservation: Existing historical verification records remain intact and unmodified', async () => {
   store.setAuthenticatedStaff(adminProfile);
 
-  const allTv = store.getTransferVerifications();
-  const scTransfer = allTv.find((t) => t.status === 'staff_confirmed')!;
-  assert.ok(scTransfer, 'Staff-confirmed transfer must exist');
+  // Seed 7 historical verification records (3 pending, 4 verified) representing the exact production database state
+  const historicalRecords = [
+    { id: 'tv-hist-01', payment_id: 'pay-hist-01', status: 'pending', verified_by: null, bank_reference: null, notes: 'Historical pending 1' },
+    { id: 'tv-hist-02', payment_id: 'pay-hist-02', status: 'pending', verified_by: null, bank_reference: null, notes: 'Historical pending 2' },
+    { id: 'tv-hist-03', payment_id: 'pay-hist-03', status: 'pending', verified_by: null, bank_reference: null, notes: 'Historical pending 3' },
+    { id: 'tv-hist-04', payment_id: 'pay-hist-04', status: 'verified', verified_by: adminProfile.id, bank_reference: 'BNK-REF-04', notes: 'Historical verified 1' },
+    { id: 'tv-hist-05', payment_id: 'pay-hist-05', status: 'verified', verified_by: adminProfile.id, bank_reference: 'BNK-REF-05', notes: 'Historical verified 2' },
+    { id: 'tv-hist-06', payment_id: 'pay-hist-06', status: 'verified', verified_by: adminProfile.id, bank_reference: 'BNK-REF-06', notes: 'Historical verified 3' },
+    { id: 'tv-hist-07', payment_id: 'pay-hist-07', status: 'verified', verified_by: adminProfile.id, bank_reference: 'BNK-REF-07', notes: 'Historical verified 4' },
+  ];
 
-  const verifiedResult = await store.verifyTransfer(
-    scTransfer.payment_id,
-    'verified',
-    'ZENITH-SESSION-99120',
-    'Matched on Zenith Corporate statement'
-  );
-  assert.equal(verifiedResult.status, 'verified');
-  assert.equal(verifiedResult.bank_reference, 'ZENITH-SESSION-99120');
+  for (const h of historicalRecords) {
+    mockDbTransfers.set(h.id, { ...h, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z' });
+  }
 
-  const queueAfter = store.getTransferVerifications().filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
-  assert.ok(!queueAfter.some((t) => t.payment_id === scTransfer.payment_id), 'Verified transfer must disappear from outstanding queue');
+  // Perform payments
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Historical test visit');
+  const part = Math.floor(visit.balance_amount / 2);
+  await store.recordPayment(visit.id, part, 'Cash');
+  await store.recordPayment(visit.id, visit.balance_amount - part, 'Transfer');
+
+  // Verify all 7 historical records remain identical
+  for (const h of historicalRecords) {
+    const current = mockDbTransfers.get(h.id);
+    assert.ok(current, `Historical record ${h.id} must still exist`);
+    assert.equal(current.status, h.status, `Status of ${h.id} must remain ${h.status}`);
+    assert.equal(current.payment_id, h.payment_id, `Payment ID of ${h.id} must be preserved`);
+    assert.equal(current.bank_reference, h.bank_reference, `Bank reference of ${h.id} must be preserved`);
+  }
 });
 
-// CTV-3: Discrepancy handling & Superuser Re-review
-await runTest('[CTV-3] Discrepancy Handling: Discrepancies are excluded from outstanding queue and can be re-verified', async () => {
-  store.setAuthenticatedStaff(adminProfile);
-
-  const pendingTransfer = store.getTransferVerifications().find((t) => t.status === 'pending')!;
-  assert.ok(pendingTransfer, 'Pending transfer must exist');
-
-  const discrepancyResult = await store.verifyTransfer(
-    pendingTransfer.payment_id,
-    'discrepancy',
-    'REF-NOT-FOUND',
-    'No credit found on statement'
-  );
-  assert.equal(discrepancyResult.status, 'discrepancy');
-
-  const queueAfter = store.getTransferVerifications().filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
-  assert.ok(!queueAfter.some((t) => t.payment_id === pendingTransfer.payment_id), 'Discrepancy must be excluded from unreviewed outstanding queue');
-
-  // Superuser reviews and updates discrepancy to verified
-  const reVerifiedResult = await store.verifyTransfer(
-    pendingTransfer.payment_id,
-    'verified',
-    'ZENITH-MATCH-RESOLVED',
-    'Matched on next-day bank statement'
-  );
-  assert.equal(reVerifiedResult.status, 'verified');
-  assert.equal(reVerifiedResult.bank_reference, 'ZENITH-MATCH-RESOLVED');
-});
-
-// CTV-4: Normal users are strictly blocked from verification controls
-await runTest('[CTV-4] Access Control: Normal users cannot access verification controls', async () => {
-  store.setAuthenticatedStaff(deskProfile); // Normal user
-
-  const anyTransfer = store.getTransferVerifications()[0];
-  assert.ok(anyTransfer, 'Transfer record must exist');
-
-  await assert.rejects(
-    async () => {
-      await store.verifyTransfer(anyTransfer.payment_id, 'verified', 'UNAUTHORIZED', 'Normal user attempt');
-    },
-    /Unauthorized/,
-    'Normal staff member must be strictly blocked from verifying transfers'
-  );
-
-  store.setAuthenticatedStaff(adminProfile); // Reset to superuser
-});
-
-// CTV-5: Receipts and Daily Closing remain unaffected by staff_confirmed status
-await runTest('[CTV-5] Ledger Invariant: Receipts and Daily Closing remain unaffected by staff_confirmed', async () => {
+// 9. Daily closing calculations still include Transfer payments
+await runTest('[TRANSFER-REMOVAL-9] Closing Invariant: Daily closing calculations still accurately aggregate Transfer payments', async () => {
   store.setAuthenticatedStaff(deskProfile);
 
   const today = new Date().toISOString().split('T')[0];
-  const allPayments = store.getPayments();
-  const expectedTransfer = calculateExpectedTransfer(allPayments, deskProfile.id, today);
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'Closing calc test visit');
 
-  assert.ok(typeof expectedTransfer === 'number', 'Expected transfer calculation must succeed');
+  const part1 = Math.floor(visit.balance_amount / 2);
+  const part2 = visit.balance_amount - part1;
+  const cashPay = await store.recordPayment(visit.id, part1, 'Cash');
+  const transPay = await store.recordPayment(visit.id, part2, 'Transfer');
 
-  for (const p of allPayments) {
-    assert.ok(p.receipt_number && p.receipt_number.length > 0, `Payment ${p.id} must have receipt number`);
-    assert.ok(p.amount > 0, `Payment ${p.id} must have positive amount`);
-  }
+  const payments = store.getPayments();
+  const expCash = calculateExpectedCash(payments, deskProfile.id, today);
+  const expTransfer = calculateExpectedTransfer(payments, deskProfile.id, today);
+
+  assert.ok(expCash >= part1, 'Expected cash must include the cash payment');
+  assert.ok(expTransfer >= part2, 'Expected transfer must include the transfer payment');
+
+  // Submit closing
+  const closing = await store.submitDailyClosing(expCash, expTransfer);
+  assert.equal(closing.expected_cash, expCash, 'Closing expected cash must match calculation');
+  assert.equal(closing.expected_transfer, expTransfer, 'Closing expected transfer must match calculation');
+  assert.equal(closing.total_sales, expCash + expTransfer, 'Total sales must equal expected cash + transfer');
 
   store.setAuthenticatedStaff(adminProfile);
 });
