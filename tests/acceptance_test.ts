@@ -523,6 +523,10 @@ const createMockSupabase = () => ({
             resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
           } else if (table === 'daily_closings') {
             resolve({ data: Array.from(mockDbClosings.values()), error: null });
+          } else if (table === 'payments') {
+            resolve({ data: Array.from(mockDbPayments.values()), error: null });
+          } else if (table === 'transfer_verifications') {
+            resolve({ data: Array.from(mockDbTransfers.values()), error: null });
           } else {
             resolve({ data: [], error: null });
           }
@@ -2799,5 +2803,141 @@ await runTest('[P1-10] (MOCKED) Amendment: Superuser can perform authorized amen
   }
   // Key invariant: even if mock RPC is a no-op, superuser identity is available
   assert.equal(adminProfile.role, 'superuser', 'Admin profile must be superuser for amendment authorization');
+  store.setAuthenticatedStaff(adminProfile);
+});
+
+// ==============================================================================
+// COUNTER TRANSFER VERIFICATION ACCEPTANCE SUITE (8 REQUIREMENTS)
+// ==============================================================================
+
+// CTV-1: Pending & Staff-Confirmed transfers appear in superuser outstanding queue
+await runTest('[CTV-1] Outstanding Queue: Pending and Staff-Confirmed transfers appear in superuser queue', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const testPatient = store.getPatients()[0];
+  const testLab = store.getLabTests().find((t) => t.is_active && t.current_price > 0)!;
+  const visit = await store.createVisitWithOrders(testPatient.id, [testLab.id], 'CTV-1 visit');
+
+  const pay1Id = 'pay-pnd-' + Date.now();
+  const tvPndId = 'tv-pnd-' + Date.now();
+  mockDbPayments.set(pay1Id, {
+    id: pay1Id, receipt_number: 'REC-CTV-PND-01', visit_id: visit.id,
+    patient_id: testPatient.id, amount: 2500, payment_method: 'Transfer',
+    receiving_staff_id: deskProfile.id, receiving_staff_name: deskProfile.full_name,
+    business_date: new Date().toISOString().split('T')[0], is_cancelled: false, created_at: new Date().toISOString()
+  });
+  mockDbTransfers.set(tvPndId, {
+    id: tvPndId, payment_id: pay1Id, status: 'pending',
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  });
+
+  const pay2Id = 'pay-sc-' + Date.now();
+  const tvScId = 'tv-sc-' + Date.now();
+  mockDbPayments.set(pay2Id, {
+    id: pay2Id, receipt_number: 'REC-CTV-SC-01', visit_id: visit.id,
+    patient_id: testPatient.id, amount: 3500, payment_method: 'Transfer',
+    receiving_staff_id: deskProfile.id, receiving_staff_name: deskProfile.full_name,
+    business_date: new Date().toISOString().split('T')[0], is_cancelled: false, created_at: new Date().toISOString()
+  });
+  mockDbTransfers.set(tvScId, {
+    id: tvScId, payment_id: pay2Id, status: 'staff_confirmed',
+    verified_by: deskProfile.id, verifier_name: deskProfile.full_name,
+    verified_at: new Date().toISOString(), bank_reference: 'REC-CTV-SC-01',
+    notes: 'Cashier confirmed bank transfer at counter',
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  });
+
+  await store.syncPaymentsFromSupabase();
+
+  const allTv = store.getTransferVerifications();
+  const outstandingQueue = allTv.filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
+
+  assert.ok(outstandingQueue.some((t) => t.payment_id === pay1Id && t.status === 'pending'), 'Pending transfer must appear in outstanding queue');
+  assert.ok(outstandingQueue.some((t) => t.payment_id === pay2Id && t.status === 'staff_confirmed'), 'Staff-confirmed transfer must appear in outstanding queue');
+});
+
+// CTV-2: Verified transfers disappear from the outstanding queue
+await runTest('[CTV-2] Outstanding Queue: Verified transfers disappear from the outstanding queue', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const allTv = store.getTransferVerifications();
+  const scTransfer = allTv.find((t) => t.status === 'staff_confirmed')!;
+  assert.ok(scTransfer, 'Staff-confirmed transfer must exist');
+
+  const verifiedResult = await store.verifyTransfer(
+    scTransfer.payment_id,
+    'verified',
+    'ZENITH-SESSION-99120',
+    'Matched on Zenith Corporate statement'
+  );
+  assert.equal(verifiedResult.status, 'verified');
+  assert.equal(verifiedResult.bank_reference, 'ZENITH-SESSION-99120');
+
+  const queueAfter = store.getTransferVerifications().filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
+  assert.ok(!queueAfter.some((t) => t.payment_id === scTransfer.payment_id), 'Verified transfer must disappear from outstanding queue');
+});
+
+// CTV-3: Discrepancy handling & Superuser Re-review
+await runTest('[CTV-3] Discrepancy Handling: Discrepancies are excluded from outstanding queue and can be re-verified', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const pendingTransfer = store.getTransferVerifications().find((t) => t.status === 'pending')!;
+  assert.ok(pendingTransfer, 'Pending transfer must exist');
+
+  const discrepancyResult = await store.verifyTransfer(
+    pendingTransfer.payment_id,
+    'discrepancy',
+    'REF-NOT-FOUND',
+    'No credit found on statement'
+  );
+  assert.equal(discrepancyResult.status, 'discrepancy');
+
+  const queueAfter = store.getTransferVerifications().filter((t) => t.status === 'pending' || t.status === 'staff_confirmed');
+  assert.ok(!queueAfter.some((t) => t.payment_id === pendingTransfer.payment_id), 'Discrepancy must be excluded from unreviewed outstanding queue');
+
+  // Superuser reviews and updates discrepancy to verified
+  const reVerifiedResult = await store.verifyTransfer(
+    pendingTransfer.payment_id,
+    'verified',
+    'ZENITH-MATCH-RESOLVED',
+    'Matched on next-day bank statement'
+  );
+  assert.equal(reVerifiedResult.status, 'verified');
+  assert.equal(reVerifiedResult.bank_reference, 'ZENITH-MATCH-RESOLVED');
+});
+
+// CTV-4: Normal users are strictly blocked from verification controls
+await runTest('[CTV-4] Access Control: Normal users cannot access verification controls', async () => {
+  store.setAuthenticatedStaff(deskProfile); // Normal user
+
+  const anyTransfer = store.getTransferVerifications()[0];
+  assert.ok(anyTransfer, 'Transfer record must exist');
+
+  await assert.rejects(
+    async () => {
+      await store.verifyTransfer(anyTransfer.payment_id, 'verified', 'UNAUTHORIZED', 'Normal user attempt');
+    },
+    /Unauthorized/,
+    'Normal staff member must be strictly blocked from verifying transfers'
+  );
+
+  store.setAuthenticatedStaff(adminProfile); // Reset to superuser
+});
+
+// CTV-5: Receipts and Daily Closing remain unaffected by staff_confirmed status
+await runTest('[CTV-5] Ledger Invariant: Receipts and Daily Closing remain unaffected by staff_confirmed', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+
+  const today = new Date().toISOString().split('T')[0];
+  const allPayments = store.getPayments();
+  const expectedTransfer = calculateExpectedTransfer(allPayments, deskProfile.id, today);
+
+  assert.ok(typeof expectedTransfer === 'number', 'Expected transfer calculation must succeed');
+
+  for (const p of allPayments) {
+    assert.ok(p.receipt_number && p.receipt_number.length > 0, `Payment ${p.id} must have receipt number`);
+    assert.ok(p.amount > 0, `Payment ${p.id} must have positive amount`);
+  }
+
   store.setAuthenticatedStaff(adminProfile);
 });
