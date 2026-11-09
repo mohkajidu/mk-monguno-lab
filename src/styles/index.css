@@ -478,13 +478,18 @@ body {
     margin: 0;
   }
 
-  html, body {
+  html, body, #root, .app-container, main, main > div, .view-container {
     background: #ffffff !important;
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
+    position: static !important;
+    box-shadow: none !important;
+    border: none !important;
+    display: block !important;
   }
 
   /* Universal element suppression */
@@ -500,20 +505,6 @@ body {
     display: none !important;
   }
 
-  /* When printing from a modal overlay, hide all background application content */
-  .app-container > *:not(.modal-overlay),
-  main > div > *:not(.modal-overlay),
-  main > *:not(.modal-overlay),
-  body:has(.modal-overlay) main > *:not(.modal-overlay),
-  body:has(.modal-overlay) .page-header,
-  body:has(.modal-overlay) .glass-panel,
-  body:has(.modal-overlay) .table-responsive,
-  body:has(.modal-overlay) .data-table,
-  .dashboard-results-container,
-  .results-manager-view {
-    display: none !important;
-  }
-
   /* Modal becomes transparent static container fitting physical paper */
   .modal-overlay {
     position: static !important;
@@ -523,6 +514,8 @@ body {
     display: block !important;
     width: 100% !important;
     height: auto !important;
+    box-shadow: none !important;
+    border: none !important;
   }
 
   .modal-content {
@@ -535,6 +528,7 @@ body {
     max-width: 100% !important;
     background: #ffffff !important;
     color: #000000 !important;
+    display: block !important;
   }
 
   /* Printable Document Layout matching PT0596.pdf */

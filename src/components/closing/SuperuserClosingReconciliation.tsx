@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Calendar,
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
   FileText,
   Check,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { store } from '../../lib/store';
 import {
@@ -34,8 +35,43 @@ export const SuperuserClosingReconciliation: React.FC = () => {
   const [correctionReason, setCorrectionReason] = useState('');
   const [correctionError, setCorrectionError] = useState<string | null>(null);
 
-  const [verifyingClosingId, setVerifyingClosingId] = useState<string | null>(null);
+  // Superuser Reconciliation Modal State
+  const [selectedClosingForReconcile, setSelectedClosingForReconcile] = useState<{
+    closing: DailyClosing;
+    recordedCash: number;
+    recordedTransfers: number;
+    cumulativeCash: number;
+    totalSales: number;
+  } | null>(null);
+  const [actualTransferInput, setActualTransferInput] = useState('');
+  const [reconciliationNotes, setReconciliationNotes] = useState('');
+  const [reconciliationError, setReconciliationError] = useState<string | null>(null);
+  const [isReconciling, setIsReconciling] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
   const [verificationFeedback, setVerificationFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Sync closings and payments on mount and date change
+  const handleSync = async () => {
+    setIsSyncing(true);
+    try {
+      await Promise.allSettled([
+        store.syncClosingsFromSupabase(),
+        store.syncPaymentsFromSupabase(),
+      ]);
+    } catch (err: unknown) {
+      setVerificationFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to sync closing data from database.',
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    handleSync();
+  }, [selectedDate]);
 
   const staffList = store.getStaffMembers().filter((s) => s.is_active);
   const payments = store.getPayments();
@@ -50,7 +86,13 @@ export const SuperuserClosingReconciliation: React.FC = () => {
     const recordedTransfers = calculateExpectedTransfer(payments, staff.id, selectedDate);
     const totalSales = sumMoney(recordedCash, recordedTransfers);
 
-    const staffClosings = closings.filter((c) => c.staff_id === staff.id);
+    const staffClosings = closings
+      .filter((c) => c.staff_id === staff.id)
+      .sort((a, b) => {
+        const timeDiff = new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return b.id.localeCompare(a.id);
+      });
     const closing = staffClosings[0]; // Latest closing for status / verification
     const submissionCount = staffClosings.length;
 
@@ -148,22 +190,50 @@ export const SuperuserClosingReconciliation: React.FC = () => {
     }
   };
 
-  const handleVerifyClosing = async (closingId: string) => {
+  const handleOpenReconcile = (row: typeof reconciliationData[0]) => {
+    if (!row.closing) return;
+    setSelectedClosingForReconcile({
+      closing: row.closing,
+      recordedCash: row.recordedCash,
+      recordedTransfers: row.recordedTransfers,
+      cumulativeCash: row.actualCash,
+      totalSales: row.totalSales,
+    });
+    const initialTransfer =
+      row.closing.transfer_amount_submitted && row.closing.transfer_amount_submitted > 0
+        ? String(row.closing.transfer_amount_submitted)
+        : String(row.recordedTransfers);
+    setActualTransferInput(initialTransfer);
+    setReconciliationNotes(row.closing.review_notes || '');
+    setReconciliationError(null);
+  };
+
+  const handleCommitReconciliation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedClosingForReconcile) return;
+    const transferAmt = parseFloat(actualTransferInput);
+    if (isNaN(transferAmt) || transferAmt < 0) {
+      setReconciliationError('Please enter a valid, non-negative bank transfer amount.');
+      return;
+    }
+
     try {
-      setVerifyingClosingId(closingId);
-      setVerificationFeedback(null);
-      await store.verifyDailyClosing(closingId);
+      setIsReconciling(true);
+      setReconciliationError(null);
+      await store.reconcileDailyClosing(
+        selectedClosingForReconcile.closing.id,
+        transferAmt,
+        reconciliationNotes.trim() || undefined
+      );
+      setSelectedClosingForReconcile(null);
       setVerificationFeedback({
         type: 'success',
-        message: 'Daily closing verified and approved successfully.',
+        message: `Daily closing for ${selectedClosingForReconcile.closing.staff_name} reconciled and approved.`,
       });
     } catch (err: unknown) {
-      setVerificationFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to verify closing.',
-      });
+      setReconciliationError(err instanceof Error ? err.message : 'Reconciliation failed.');
     } finally {
-      setVerifyingClosingId(null);
+      setIsReconciling(false);
     }
   };
 
@@ -189,7 +259,19 @@ export const SuperuserClosingReconciliation: React.FC = () => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={isSyncing}
+            className="btn btn-secondary btn-sm"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.75rem' }}
+            title="Refresh daily closings and payments from central database"
+          >
+            <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
+            <span>{isSyncing ? 'Syncing...' : 'Refresh Records'}</span>
+          </button>
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <Calendar size={16} style={{ color: 'var(--cyan-accent)' }} />
             <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
@@ -548,39 +630,23 @@ export const SuperuserClosingReconciliation: React.FC = () => {
                       )}
                     </td>
 
-                    {/* Actions: Verify & Correct */}
+                    {/* Actions: Reconcile & Correct */}
                     <td>
                       {closing && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                          {!isVerified ? (
-                            <button
-                              onClick={() => handleVerifyClosing(closing.id)}
-                              disabled={verifyingClosingId === closing.id}
-                              className="btn btn-primary btn-sm"
-                              title="Verify and approve this daily closing"
-                              style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', gap: '0.25rem' }}
-                            >
-                              {verifyingClosingId === closing.id ? (
-                                <Loader2 size={12} className="spin" />
-                              ) : (
-                                <Check size={12} />
-                              )}
-                              <span>Verify</span>
-                            </button>
-                          ) : (
-                            <span
-                              style={{
-                                fontSize: '0.72rem',
-                                color: 'var(--emerald-accent)',
-                                fontWeight: 600,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.2rem',
-                              }}
-                            >
-                              <CheckCircle2 size={13} /> Verified
-                            </span>
-                          )}
+                          <button
+                            onClick={() => handleOpenReconcile(row)}
+                            className={`btn btn-sm ${isVerified ? 'btn-secondary' : 'btn-primary'}`}
+                            title={isVerified ? 'View closing reconciliation details' : 'Open closing to confirm transfers and submit reconciliation'}
+                            style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem', gap: '0.25rem' }}
+                          >
+                            {isVerified ? (
+                              <CheckCircle2 size={12} style={{ color: 'var(--emerald-accent)' }} />
+                            ) : (
+                              <Check size={12} />
+                            )}
+                            <span>{isVerified ? 'Reconciled' : 'Reconcile'}</span>
+                          </button>
 
                           <button
                             onClick={() => handleOpenCorrection(closing)}
@@ -695,6 +761,186 @@ export const SuperuserClosingReconciliation: React.FC = () => {
                 <button type="submit" className="btn btn-primary">
                   Authorize & Save
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Superuser Daily Closing Reconciliation Modal */}
+      {selectedClosingForReconcile && (
+        <div className="modal-overlay" onClick={() => setSelectedClosingForReconcile(null)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '520px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <CheckCircle2 size={18} style={{ color: 'var(--emerald-accent)' }} />
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                  Reconcile Daily Closing — {selectedClosingForReconcile.closing.staff_name}
+                </h3>
+              </div>
+              <button
+                onClick={() => setSelectedClosingForReconcile(null)}
+                className="btn btn-secondary btn-sm"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <form onSubmit={handleCommitReconciliation}>
+              <div className="modal-body">
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+                  Reconciliation for <strong>{selectedClosingForReconcile.closing.staff_name}</strong> on business date <strong>{selectedClosingForReconcile.closing.business_date}</strong>. Review staff physical cash, confirm bank transfer deposits, and finalize the closing.
+                </p>
+
+                {reconciliationError && (
+                  <div
+                    style={{
+                      padding: '0.65rem',
+                      background: 'var(--rose-subtle)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                      color: 'var(--rose-danger)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '0.85rem',
+                      marginBottom: '1rem',
+                    }}
+                  >
+                    {reconciliationError}
+                  </div>
+                )}
+
+                {/* 1. Staff Physical Cash (Read-Only) */}
+                <div className="form-group" style={{ marginBottom: '1rem' }}>
+                  <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>1. Staff Physical Cash Count (Read-Only)</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Preserved</span>
+                  </label>
+                  <input
+                    type="text"
+                    disabled
+                    value={formatCurrency(selectedClosingForReconcile.cumulativeCash, settings.currency_symbol)}
+                    className="form-input"
+                    style={{ background: 'var(--bg-elevated)', opacity: 0.9, fontWeight: 700, color: 'var(--emerald-accent)' }}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.2rem' }}>
+                    Cashier's original physical cash handover is strictly preserved without modification.
+                  </span>
+                </div>
+
+                {/* 2. Expected vs Admin-Confirmed Bank Transfers */}
+                <div className="form-group" style={{ marginBottom: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <label className="form-label" style={{ margin: 0 }}>
+                      2. Confirmed Bank Transfer Amount ({settings.currency_symbol}) *
+                    </label>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--purple-accent)', fontWeight: 600 }}>
+                      System Recorded: {formatCurrency(selectedClosingForReconcile.recordedTransfers, settings.currency_symbol)}
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    disabled={selectedClosingForReconcile.closing.status === 'approved'}
+                    value={actualTransferInput}
+                    onChange={(e) => setActualTransferInput(e.target.value)}
+                    className="form-input"
+                    placeholder="0.00"
+                    style={{ fontWeight: 700, fontSize: '1rem' }}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.2rem' }}>
+                    Enter the total bank transfer credits confirmed on the laboratory bank statement for this staff's shift.
+                  </span>
+                </div>
+
+                {/* 3. Live Calculations Summary */}
+                {(() => {
+                  const enteredTransfer = parseFloat(actualTransferInput) || 0;
+                  const liveTotalReceived = sumMoney(selectedClosingForReconcile.cumulativeCash, enteredTransfer);
+                  const liveDifference = subtractMoney(liveTotalReceived, selectedClosingForReconcile.totalSales);
+                  const isShortage = liveDifference < 0;
+                  const isSurplus = liveDifference > 0;
+
+                  return (
+                    <div
+                      style={{
+                        padding: '0.85rem',
+                        background: 'var(--bg-input)',
+                        borderRadius: 'var(--radius-md)',
+                        marginBottom: '1rem',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+                        Reconciliation Preview
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', textAlign: 'center' }}>
+                        <div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Total Sales</div>
+                          <div style={{ fontWeight: 700, color: 'var(--cyan-accent)', fontSize: '0.9rem' }}>
+                            {formatCurrency(selectedClosingForReconcile.totalSales, settings.currency_symbol)}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Total Received</div>
+                          <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+                            {formatCurrency(liveTotalReceived, settings.currency_symbol)}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Difference</div>
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: '0.9rem',
+                              color: isShortage ? 'var(--rose-danger)' : isSurplus ? 'var(--amber-warning)' : 'var(--emerald-accent)',
+                            }}
+                          >
+                            {formatCurrency(liveDifference, settings.currency_symbol)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 4. Reconciliation Notes */}
+                <div className="form-group">
+                  <label className="form-label">Reconciliation Notes / Bank Reference</label>
+                  <textarea
+                    rows={2}
+                    disabled={selectedClosingForReconcile.closing.status === 'approved'}
+                    value={reconciliationNotes}
+                    onChange={(e) => setReconciliationNotes(e.target.value)}
+                    placeholder="e.g. Matched with Zenith Bank corporate statement session 99210"
+                    className="form-textarea"
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  onClick={() => setSelectedClosingForReconcile(null)}
+                  className="btn btn-secondary"
+                >
+                  {selectedClosingForReconcile.closing.status === 'approved' ? 'Close' : 'Cancel'}
+                </button>
+                {selectedClosingForReconcile.closing.status !== 'approved' && (
+                  <button
+                    type="submit"
+                    disabled={isReconciling}
+                    className="btn btn-primary"
+                    style={{ gap: '0.4rem' }}
+                  >
+                    {isReconciling ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
+                    <span>{isReconciling ? 'Reconciling...' : 'Submit Reconciliation'}</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>

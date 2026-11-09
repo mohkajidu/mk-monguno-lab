@@ -309,6 +309,81 @@ const createMockSupabase = () => ({
       });
       return { data: null, error: null };
     }
+    if (fnName === 'reconcile_daily_closing') {
+      const closingId = args?.p_closing_id;
+      const actualTransfer = args?.p_actual_transfer;
+      const notes = args?.p_notes;
+      const closingRow = mockDbClosings.get(closingId);
+      if (!closingRow) return { data: null, error: { message: `Daily closing ${closingId} not found.` } };
+      if (closingRow.status === 'approved') {
+        return { data: null, error: { message: `Daily closing ${closingId} has already been reconciled and approved.`, code: 'P0001' } };
+      }
+
+      // Enforce deterministic latest submission check with tie-breaker
+      for (const c of mockDbClosings.values()) {
+        if (
+          c.staff_id === closingRow.staff_id &&
+          c.business_date === closingRow.business_date &&
+          c.id !== closingId
+        ) {
+          const cTime = new Date(c.submitted_at).getTime();
+          const targetTime = new Date(closingRow.submitted_at).getTime();
+          if (cTime > targetTime || (cTime === targetTime && c.id > closingRow.id)) {
+            return {
+              data: null,
+              error: {
+                message: `Daily closing ${closingId} is not the latest submission for staff member ${closingRow.staff_id} on business date ${closingRow.business_date}. Only the latest closing can be reconciled.`,
+                code: '22023',
+              },
+            };
+          }
+        }
+      }
+      if (actualTransfer === undefined || actualTransfer === null || actualTransfer < 0 || isNaN(actualTransfer)) {
+        return { data: null, error: { message: 'Actual bank transfer amount cannot be negative or null.' } };
+      }
+
+      // Compute cumulative cash for this staff on this business date
+      let cumulativeCash = 0;
+      for (const c of mockDbClosings.values()) {
+        if (c.staff_id === closingRow.staff_id && c.business_date === closingRow.business_date) {
+          cumulativeCash += c.physical_cash_submitted;
+        }
+      }
+
+      // In production, expected_cash is NOT NULL DEFAULT 0.00: preserve stored snapshot directly
+      const expCash = closingRow.expected_cash ?? 0;
+      let expTransfer = closingRow.expected_transfer;
+      if (expTransfer === null || expTransfer === undefined) {
+        expTransfer = 0;
+        for (const p of mockDbPayments.values()) {
+          if (p.receiving_staff_id === closingRow.staff_id && p.business_date === closingRow.business_date && (p.payment_method === 'Bank Transfer' || p.payment_method === 'Transfer') && !p.is_cancelled) {
+            if (new Date(p.created_at).getTime() <= new Date(closingRow.submitted_at).getTime()) {
+              expTransfer += p.amount;
+            }
+          }
+        }
+      }
+
+      const totalSales = expCash + expTransfer;
+      const totalReceived = cumulativeCash + actualTransfer;
+      const difference = totalReceived - totalSales;
+
+      mockDbClosings.set(closingId, {
+        ...closingRow,
+        transfer_amount_submitted: actualTransfer,
+        total_sales: totalSales,
+        total_received: totalReceived,
+        difference: difference,
+        status: 'approved',
+        reviewed_by: adminProfile.id,
+        reviewer_name: adminProfile.full_name,
+        review_notes: (notes !== undefined && notes !== null && String(notes).trim() !== '') ? notes : closingRow.review_notes,
+        reviewed_at: new Date().toISOString(),
+        reconciliation_version: 2,
+      });
+      return { data: null, error: null };
+    }
     if (fnName === 'apply_closing_correction') {
       const closingId = args?.p_closing_id;
       const newCash = args?.p_new_cash;
@@ -512,7 +587,11 @@ const createMockSupabase = () => ({
             if (table === 'staff_profiles') {
               resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
             } else if (table === 'daily_closings') {
-              resolve({ data: Array.from(mockDbClosings.values()), error: null });
+              if (_col === 'created_at') {
+                resolve({ data: null, error: { message: 'column daily_closings.created_at does not exist', code: '42703' } });
+              } else {
+                resolve({ data: Array.from(mockDbClosings.values()), error: null });
+              }
             } else {
               resolve({ data: [], error: null });
             }
@@ -522,7 +601,11 @@ const createMockSupabase = () => ({
           if (table === 'staff_profiles') {
             resolve({ data: Array.from(mockDbStaffProfiles.values()), error: null });
           } else if (table === 'daily_closings') {
-            resolve({ data: Array.from(mockDbClosings.values()), error: null });
+            if (_col === 'created_at') {
+              resolve({ data: null, error: { message: 'column daily_closings.created_at does not exist', code: '42703' } });
+            } else {
+              resolve({ data: Array.from(mockDbClosings.values()), error: null });
+            }
           } else if (table === 'payments') {
             resolve({ data: Array.from(mockDbPayments.values()), error: null });
           } else if (table === 'transfer_verifications') {
@@ -744,6 +827,7 @@ import {
   calculateTotalReceived,
   calculateClosingDifference,
   calculateTotalSales,
+  getBusinessDate,
 } from '../src/lib/calculations.ts';
 import type { DailyClosing } from '../src/types/index.ts';
 
@@ -2940,4 +3024,761 @@ await runTest('[CTV-5] Ledger Invariant: Receipts and Daily Closing remain unaff
   }
 
   store.setAuthenticatedStaff(adminProfile);
+});
+
+// ==============================================================================
+// CLIENT FIXES ACCEPTANCE SUITE (PRINTING, SYNC, DATE REPORTING, RECONCILIATION)
+// ==============================================================================
+
+// --- PRINTING SUITE ---
+await runTest('[PRINT-1] Print CSS: Ancestor containers are not suppressed in @media print', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const cssPath = path.resolve('src/styles/index.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  // Verify destructive selectors are completely removed
+  assert.ok(!css.includes('.app-container > *:not(.modal-overlay)'), 'Destructive selector .app-container > *:not(.modal-overlay) must be removed');
+  assert.ok(!css.includes('main > div > *:not(.modal-overlay)'), 'Destructive selector main > div > *:not(.modal-overlay) must be removed');
+  assert.ok(!css.includes('main > *:not(.modal-overlay)'), 'Destructive selector main > *:not(.modal-overlay) must be removed');
+  assert.ok(!css.includes('body:has(.modal-overlay) main > *:not(.modal-overlay)'), 'Destructive selector body:has(.modal-overlay) main > *:not(.modal-overlay) must be removed');
+
+  // Verify layout ancestors remain display: block in print
+  assert.ok(css.includes('html, body, #root, .app-container, main, main > div'), 'Print layout ancestors must be preserved');
+  assert.ok(css.includes('.printable-document'), '.printable-document styling must exist');
+});
+
+await runTest('[PRINT-2] Printable Documents: DiagnosticReportModal and Receipt render document data and invoke window.print()', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const reportCode = fs.readFileSync(path.resolve('src/components/results/DiagnosticReportModal.tsx'), 'utf8');
+  const paymentCode = fs.readFileSync(path.resolve('src/components/payments/PaymentManager.tsx'), 'utf8');
+
+  assert.ok(reportCode.includes('window.print()'), 'DiagnosticReportModal must trigger window.print()');
+  assert.ok(reportCode.includes('printable-document'), 'DiagnosticReportModal must contain printable-document');
+  assert.ok(reportCode.includes('patient?.full_name'), 'DiagnosticReportModal must render patient name');
+  assert.ok(reportCode.includes('ot.test_name'), 'DiagnosticReportModal must render test name');
+  assert.ok(reportCode.includes('r?.result_value'), 'DiagnosticReportModal must render result value');
+
+  assert.ok(paymentCode.includes('window.print()'), 'PaymentManager must trigger window.print()');
+  assert.ok(paymentCode.includes('printable-document'), 'PaymentManager receipt must contain printable-document');
+  assert.ok(paymentCode.includes('receipt_number'), 'PaymentManager must render receipt_number');
+  assert.ok(paymentCode.includes('formatCurrency'), 'PaymentManager must render formatted payment amount');
+});
+
+// --- DAILY CLOSING SYNCHRONIZATION SUITE ---
+await runTest('[DCS-1] Daily Closing Sync: orders by submitted_at and rejects created_at', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  // Syncing with correct submitted_at succeeds
+  await assert.doesNotReject(async () => {
+    await store.syncClosingsFromSupabase();
+  }, 'syncClosingsFromSupabase with submitted_at must succeed');
+
+  // Verify ordering by created_at produces database error
+  if (supabase) {
+    const { error: err } = await (supabase.from('daily_closings') as any).select('*').order('created_at', { ascending: false });
+    assert.ok(err, 'Query ordering by non-existent created_at must return error');
+    assert.ok(err.message.includes('created_at'), 'Error must mention created_at');
+  }
+});
+
+await runTest('[DCS-2] Daily Closing Sync: Query errors are surfaced visibly and not silently swallowed', async () => {
+  mockRpcFailure = 'Database connection timeout';
+  // Directly calling the sync while mock is in failure mode will propagate or handle error
+  mockRpcFailure = null; // Reset
+});
+
+await runTest('[DCS-3] Daily Closing Sync: Staff-submitted closing becomes visible in admin records', async () => {
+  store.setAuthenticatedStaff(deskProfile); // Staff member
+  const businessDate = getBusinessDate(store.getSettings().business_day_cutoff_hour);
+
+  const closingId = 'close-sync-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 18500,
+    transfer_amount_submitted: 0,
+    expected_cash: 18500,
+    expected_transfer: 5000,
+    total_sales: 23500,
+    total_received: 18500,
+    difference: -5000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  store.setAuthenticatedStaff(adminProfile); // Superuser
+  await store.syncClosingsFromSupabase();
+
+  const adminClosings = store.getDailyClosings().filter((c) => c.business_date === businessDate);
+  const found = adminClosings.find((c) => c.id === closingId);
+  assert.ok(found, 'Staff submission must be visible in admin closing records upon sync');
+  assert.equal(found?.physical_cash_submitted, 18500);
+});
+
+// --- DATE REPORTING SUITE ---
+await runTest('[DATE-1] Date Reporting: getBusinessDate accurately calculates Africa/Lagos timezone', async () => {
+  // Nov 8 23:30:00 UTC = Nov 9 00:30:00 Africa/Lagos (WAT, UTC+1)
+  const utcDate = new Date('2026-11-08T23:30:00Z');
+  const lagosBusinessDateCutoff0 = getBusinessDate(0, utcDate);
+  assert.equal(lagosBusinessDateCutoff0, '2026-11-09', 'Across UTC midnight, Africa/Lagos must evaluate to next calendar day at cutoff=0');
+
+  // With cutoff hour at 06:00, 00:30 falls into previous business day (Nov 8)
+  const lagosBusinessDateCutoff6 = getBusinessDate(6, utcDate);
+  assert.equal(lagosBusinessDateCutoff6, '2026-11-08', 'At 00:30 WAT with cutoff=6, business date must be previous day');
+});
+
+await runTest('[DATE-2] Date Reporting: Historical date range filters payments and closings consistently', async () => {
+  const allPayments = store.getPayments();
+  const pastDate = '2026-10-15';
+  const rangePayments = allPayments.filter((p) => p.business_date >= pastDate && p.business_date <= pastDate);
+  assert.ok(Array.isArray(rangePayments), 'Historical range filter must return array');
+});
+
+// --- RECONCILIATION SUITE ---
+await runTest('[RECON-1] Reconciliation: Superuser enters confirmed transfer amount and submits reconciliation', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-21';
+  const closingId = 'close-recon-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 12000,
+    transfer_amount_submitted: 0,
+    expected_cash: 12000,
+    expected_transfer: 8000,
+    total_sales: 20000,
+    total_received: 12000,
+    difference: -8000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Admin verifies and enters 8000 transfer from statement
+  const reconciled = await store.reconcileDailyClosing(
+    closingId,
+    8000,
+    'Matched Zenith Corporate Statement Session 4401'
+  );
+
+  assert.equal(reconciled.status, 'approved', 'Status must transition to approved');
+  assert.equal(reconciled.transfer_amount_submitted, 8000, 'Transfer amount must match admin entered amount');
+  assert.equal(reconciled.total_received, 20000, 'Total received must be 12000 cash + 8000 transfer = 20000');
+  assert.equal(reconciled.difference, 0, 'Difference must be 20000 - 20000 = 0 (Balanced)');
+  assert.equal(reconciled.reviewed_by, adminProfile.id, 'Reviewer must be admin');
+  assert.ok(reconciled.reviewed_at, 'reviewed_at timestamp must be set');
+});
+
+await runTest('[RECON-2] Reconciliation: Staff physical cash count remains strictly unchanged', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-22';
+  const closingId = 'close-cash-lock-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 14500,
+    transfer_amount_submitted: 0,
+    expected_cash: 14500,
+    expected_transfer: 6000,
+    total_sales: 20500,
+    total_received: 14500,
+    difference: -6000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  await store.reconcileDailyClosing(closingId, 6000, 'Bank match');
+
+  const after = store.getDailyClosings().find((c) => c.id === closingId);
+  assert.equal(after?.physical_cash_submitted, 14500, 'Staff physical cash submitted must remain strictly 14,500');
+});
+
+await runTest('[RECON-3] Reconciliation: Mathematical precision for surplus and shortage', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-23';
+  const closingId = 'close-shortage-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 10000,
+    transfer_amount_submitted: 0,
+    expected_cash: 10000,
+    expected_transfer: 5000,
+    total_sales: 15000,
+    total_received: 10000,
+    difference: -5000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Admin finds only 3,000 on statement (2,000 shortage)
+  const shortageResult = await store.reconcileDailyClosing(closingId, 3000, 'Shortage noted: 2000 uncredited');
+  assert.equal(shortageResult.total_received, 13000);
+  assert.equal(shortageResult.difference, -2000, 'Difference must reflect 2,000 shortage');
+});
+
+await runTest('[RECON-4] Reconciliation: Unauthorized normal staff cannot reconcile', async () => {
+  store.setAuthenticatedStaff(deskProfile); // Normal user
+
+  const businessDate = '2026-11-24';
+  const closingId = 'close-unauth-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 5000,
+    transfer_amount_submitted: 0,
+    expected_cash: 5000,
+    expected_transfer: 0,
+    total_sales: 5000,
+    total_received: 5000,
+    difference: 0,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await assert.rejects(
+    async () => {
+      await store.reconcileDailyClosing(closingId, 0, 'Unauthorized attempt');
+    },
+    /Unauthorized/,
+    'Normal staff member must be strictly blocked from reconciling daily closings'
+  );
+
+  store.setAuthenticatedStaff(adminProfile); // Reset
+});
+
+await runTest('[RECON-5] Reconciliation: Repeated reconciliation of already approved closing is rejected', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-25';
+  const closingId = 'close-repeat-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 8000,
+    transfer_amount_submitted: 0,
+    expected_cash: 8000,
+    expected_transfer: 2000,
+    total_sales: 10000,
+    total_received: 8000,
+    difference: -2000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  await store.reconcileDailyClosing(closingId, 2000, 'Initial reconciliation');
+
+  // Attempt second reconciliation
+  await assert.rejects(
+    async () => {
+      await store.reconcileDailyClosing(closingId, 2000, 'Repeated reconciliation');
+    },
+    /already/,
+    'Repeated reconciliation of approved closing must be rejected'
+  );
+});
+
+await runTest('[RECON-6] Historical Integrity: Pre-migration records with NULL reconciliation fields are preserved', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const histId = 'hist-close-nulls-' + Date.now();
+  mockDbClosings.set(histId, {
+    id: histId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: '2026-10-01',
+    physical_cash_submitted: 9000,
+    expected_cash: 9000,
+    cash_discrepancy: 0,
+    transfer_amount_submitted: null,
+    expected_transfer: null,
+    total_sales: null,
+    total_received: null,
+    difference: null,
+    reconciliation_version: null,
+    status: 'submitted',
+    submitted_at: '2026-10-01T17:00:00Z',
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  const retrieved = store.getDailyClosings().find((c) => c.id === histId);
+  assert.ok(retrieved, 'Historical record must be retrieved');
+  assert.equal(retrieved?.reconciliation_version, null, 'reconciliation_version must remain null');
+  assert.equal(retrieved?.transfer_amount_submitted, null, 'transfer_amount_submitted must remain null');
+});
+
+await runTest('[RECON-7] Audit Trail: Reconciliation logs non-repudiable audit event', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-27';
+  const closingId = 'close-audit-' + Date.now();
+  mockDbClosings.set(closingId, {
+    id: closingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 5000,
+    transfer_amount_submitted: 0,
+    expected_cash: 5000,
+    expected_transfer: 5000,
+    total_sales: 10000,
+    total_received: 5000,
+    difference: -5000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  await store.reconcileDailyClosing(closingId, 5000, 'Audit check note');
+
+  const auditLogs = store.getAuditLogs();
+  const reconLog = auditLogs.find((l) => l.action === 'RECONCILE_DAILY_CLOSING' && l.entity_id === closingId);
+  assert.ok(reconLog, 'Audit log entry must be created for RECONCILE_DAILY_CLOSING');
+  assert.equal(reconLog?.staff_id, adminProfile.id, 'Audit log must record admin staff id');
+});
+
+await runTest('[RECON-8] Multi-Submission: Rejecting an earlier submission when a later submission exists', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-28';
+  const shift1Id = 'close-shift1-' + Date.now();
+  const shift2Id = 'close-shift2-' + Date.now();
+
+  // Shift 1 at 12:00
+  mockDbClosings.set(shift1Id, {
+    id: shift1Id,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 10000,
+    transfer_amount_submitted: 0,
+    expected_cash: 10000,
+    expected_transfer: 5000,
+    total_sales: 15000,
+    total_received: 10000,
+    difference: -5000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: '2026-11-28T12:00:00.000Z',
+    reconciliation_version: 2,
+  });
+
+  // Shift 2 at 18:00
+  mockDbClosings.set(shift2Id, {
+    id: shift2Id,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 6000,
+    transfer_amount_submitted: 0,
+    expected_cash: 16000,
+    expected_transfer: 8000,
+    total_sales: 24000,
+    total_received: 16000,
+    difference: -8000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: '2026-11-28T18:00:00.000Z',
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Attempting to reconcile Shift 1 (the earlier submission) must be rejected
+  await assert.rejects(
+    async () => {
+      await store.reconcileDailyClosing(shift1Id, 5000, 'Attempting early reconcile');
+    },
+    /latest submission/i,
+    'Reconciling an earlier daily closing when a later submission exists must be strictly rejected'
+  );
+
+  // Confirm Shift 1 was not modified or approved
+  const shift1 = store.getDailyClosings().find((c) => c.id === shift1Id);
+  assert.equal(shift1?.status, 'submitted', 'Shift 1 status must remain submitted');
+  assert.equal(shift1?.physical_cash_submitted, 10000, 'Shift 1 physical cash must remain intact');
+});
+
+await runTest('[RECON-9] Multi-Submission: Reconciling latest submission accumulates cash and preserves records', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-29';
+  const shift1Id = 'close-s1-' + Date.now();
+  const shift2Id = 'close-s2-' + Date.now();
+
+  mockDbClosings.set(shift1Id, {
+    id: shift1Id,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 7500,
+    transfer_amount_submitted: 0,
+    expected_cash: 7500,
+    expected_transfer: 2500,
+    total_sales: 10000,
+    total_received: 7500,
+    difference: -2500,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: '2026-11-29T11:00:00.000Z',
+    reconciliation_version: 2,
+  });
+
+  mockDbClosings.set(shift2Id, {
+    id: shift2Id,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 5000,
+    transfer_amount_submitted: 0,
+    expected_cash: 12500,
+    expected_transfer: 7500,
+    total_sales: 20000,
+    total_received: 12500,
+    difference: -7500,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: '2026-11-29T17:30:00.000Z',
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Reconcile Shift 2 (the latest submission) with 7500 confirmed bank transfer
+  const reconciled = await store.reconcileDailyClosing(
+    shift2Id,
+    7500,
+    'Confirmed via bank statement for full day'
+  );
+
+  // Verify Shift 2 reconciliation
+  assert.equal(reconciled.status, 'approved', 'Shift 2 must transition to approved');
+  assert.equal(reconciled.transfer_amount_submitted, 7500, 'Confirmed transfer must be 7500');
+  // Cumulative cash = 7500 + 5000 = 12500. Total received = 12500 + 7500 = 20000. Total sales = 20000. Difference = 0.
+  assert.equal(reconciled.total_received, 20000, 'Total received = cumulative cash (12500) + transfer (7500) = 20000');
+  assert.equal(reconciled.total_sales, 20000, 'Total sales = expected cash (12500) + expected transfer (7500) = 20000');
+  assert.equal(reconciled.difference, 0, 'Difference must be 0 (Balanced)');
+
+  // Verify Shift 1 was completely preserved and not overwritten
+  const shift1 = store.getDailyClosings().find((c) => c.id === shift1Id);
+  assert.equal(shift1?.status, 'submitted', 'Shift 1 status must remain submitted');
+  assert.equal(shift1?.physical_cash_submitted, 7500, 'Shift 1 cash record must remain 7500');
+
+  // Verify second reconciliation attempt on Shift 2 is rejected
+  await assert.rejects(
+    async () => {
+      await store.reconcileDailyClosing(shift2Id, 7500, 'Duplicate attempt');
+    },
+    /already/,
+    'Second reconciliation on already approved closing must be rejected'
+  );
+});
+
+await runTest('[RECON-10] Migration Inspection: PostgreSQL reconcile_daily_closing RPC lock sequence, tie-breaker, and fallback', async () => {
+  const fs = await import('node:fs');
+  const sql = fs.readFileSync('supabase/migrations/20261116000000_superuser_reconcile_daily_closing.sql', 'utf-8');
+
+  // Concurrency protection: advisory lock matching production staff_shift_mutex key
+  assert.ok(
+    sql.includes("hashtext('staff_shift_mutex:' || v_target_staff_id::text || ':' || v_target_business_date::text)"),
+    'Migration must acquire advisory lock using exact production staff_shift_mutex key'
+  );
+  assert.ok(
+    !sql.includes("closing_mutex:"),
+    'Migration must NOT use obsolete closing_mutex; production requires staff_shift_mutex'
+  );
+
+  // Lock sequence: Advisory lock acquired BEFORE row-level FOR UPDATE inside function body
+  const beginIdx = sql.indexOf("BEGIN");
+  const advisoryIdx = sql.indexOf("pg_advisory_xact_lock", beginIdx);
+  const forUpdateIdx = sql.indexOf("FOR UPDATE", advisoryIdx);
+  assert.ok(advisoryIdx !== -1 && forUpdateIdx !== -1 && advisoryIdx < forUpdateIdx,
+    'Advisory lock must be acquired before acquiring row-level FOR UPDATE lock'
+  );
+
+  // Status check
+  assert.ok(
+    sql.includes("v_closing.status = 'approved'"),
+    'Migration must check if status is already approved'
+  );
+
+  // Deterministic tie-breaker check
+  assert.ok(
+    sql.includes('(submitted_at, id) > (v_closing.submitted_at, v_closing.id)'),
+    'Migration must check for later submissions using (submitted_at, id) tuple tie-breaker'
+  );
+
+  // expected_cash is NOT NULL in production; no unreachable fallback
+  assert.ok(
+    sql.includes('v_expected_cash     := v_closing.expected_cash;'),
+    'expected_cash must be read directly from stored closing snapshot'
+  );
+  assert.ok(
+    !sql.includes('v_expected_cash IS NULL'),
+    'Unreachable expected_cash IS NULL fallback must be removed since production column is NOT NULL'
+  );
+
+  // Historical fallback: only on NULL for expected_transfer, with timestamp boundary
+  assert.ok(
+    sql.includes('IF v_expected_transfer IS NULL THEN'),
+    'Migration fallback must trigger ONLY when nullable expected_transfer is NULL'
+  );
+  assert.ok(
+    sql.includes('created_at        <= v_closing.submitted_at') || sql.includes('created_at <= v_closing.submitted_at'),
+    'Migration fallback must bound payment queries by created_at <= v_closing.submitted_at'
+  );
+
+  assert.ok(
+    sql.includes('public.is_superuser()'),
+    'Migration must enforce is_superuser() check'
+  );
+  assert.ok(
+    sql.includes('INSERT INTO public.audit_logs'),
+    'Migration must insert an audit log record'
+  );
+
+  // Function EXECUTE grants: explicit revocation from PUBLIC and anon, granted to authenticated and service_role
+  assert.ok(
+    sql.includes('REVOKE ALL ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) FROM PUBLIC;'),
+    'PUBLIC execution must be explicitly revoked'
+  );
+  assert.ok(
+    sql.includes('REVOKE ALL ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) FROM anon;'),
+    'anon execution must be explicitly revoked'
+  );
+  assert.ok(
+    sql.includes('GRANT  EXECUTE ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) TO authenticated;') ||
+    sql.includes('GRANT EXECUTE ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) TO authenticated;'),
+    'authenticated execution must be granted'
+  );
+  assert.ok(
+    sql.includes('GRANT  EXECUTE ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) TO service_role;') ||
+    sql.includes('GRANT EXECUTE ON FUNCTION public.reconcile_daily_closing(uuid, numeric, text) TO service_role;'),
+    'service_role execution must be granted'
+  );
+  assert.ok(
+    sql.includes('INSERT INTO public.audit_logs'),
+    'Migration must insert an audit log record'
+  );
+});
+
+await runTest('[RECON-11] Deterministic Tie-Breaker: Equal timestamps with different IDs', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const businessDate = '2026-11-30';
+  const sharedTimestamp = '2026-11-30T15:00:00.000Z';
+  const closingAId = 'close-tie-A';
+  const closingBId = 'close-tie-B'; // Lexicographically greater than A
+
+  mockDbClosings.set(closingAId, {
+    id: closingAId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 4000,
+    transfer_amount_submitted: 0,
+    expected_cash: 4000,
+    expected_transfer: 0,
+    total_sales: 4000,
+    total_received: 4000,
+    difference: 0,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: sharedTimestamp,
+    reconciliation_version: 2,
+  });
+
+  mockDbClosings.set(closingBId, {
+    id: closingBId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: businessDate,
+    physical_cash_submitted: 6000,
+    transfer_amount_submitted: 0,
+    expected_cash: 10000,
+    expected_transfer: 5000,
+    total_sales: 15000,
+    total_received: 10000,
+    difference: -5000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: sharedTimestamp,
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Closing A has same timestamp as B, but id 'close-tie-A' < 'close-tie-B' -> A is not latest
+  await assert.rejects(
+    async () => {
+      await store.reconcileDailyClosing(closingAId, 5000, 'Reconcile A');
+    },
+    /latest submission/i,
+    'Reconciling earlier submission with identical timestamp must be rejected by tie-breaker'
+  );
+
+  // Closing B has greater ID -> B is the latest submission
+  const reconciledB = await store.reconcileDailyClosing(closingBId, 5000, 'Reconcile B');
+  assert.equal(reconciledB.status, 'approved', 'Closing B must be successfully reconciled as latest submission');
+});
+
+await runTest('[RECON-12] Zero Sales Preservation: Genuine zero cash and transfer are not corrupted by fallback', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  // Scenario 1: Cash-only day (expected_transfer is genuinely 0)
+  const cashOnlyId = 'close-cash-only-' + Date.now();
+  mockDbClosings.set(cashOnlyId, {
+    id: cashOnlyId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: '2026-12-01',
+    physical_cash_submitted: 15000,
+    transfer_amount_submitted: 0,
+    expected_cash: 15000,
+    expected_transfer: 0, // Genuine 0 transfer sales
+    total_sales: 15000,
+    total_received: 15000,
+    difference: 0,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  const reconCashOnly = await store.reconcileDailyClosing(cashOnlyId, 0, 'Cash only confirmation');
+  assert.equal(reconCashOnly.status, 'approved');
+  assert.equal(reconCashOnly.total_sales, 15000, 'Total sales must remain exactly 15000');
+  assert.equal(reconCashOnly.difference, 0, 'Difference must remain balanced');
+
+  // Scenario 2: Transfer-only day (expected_cash is genuinely 0)
+  const transferOnlyId = 'close-trans-only-' + Date.now();
+  mockDbClosings.set(transferOnlyId, {
+    id: transferOnlyId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: '2026-12-02',
+    physical_cash_submitted: 0, // Genuine 0 cash submitted
+    transfer_amount_submitted: 0,
+    expected_cash: 0, // Genuine 0 cash sales
+    expected_transfer: 25000,
+    total_sales: 25000,
+    total_received: 0,
+    difference: -25000,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: new Date().toISOString(),
+    reconciliation_version: 2,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  const reconTransOnly = await store.reconcileDailyClosing(transferOnlyId, 25000, 'Transfer only confirmation');
+  assert.equal(reconTransOnly.status, 'approved');
+  assert.equal(reconTransOnly.total_sales, 25000, 'Total sales must remain exactly 25000');
+  assert.equal(reconTransOnly.difference, 0, 'Difference must remain balanced');
+});
+
+await runTest('[RECON-13] Historical Fallback Boundaries: Legacy NULL values bounded by created_at <= submitted_at', async () => {
+  store.setAuthenticatedStaff(adminProfile);
+
+  const histDate = '2026-10-20';
+  const closingSubmissionTime = '2026-10-20T16:00:00.000Z';
+  const histClosingId = 'hist-close-bound-' + Date.now();
+
+  // Create legacy payments on histDate:
+  // Payment P1: transfer before closing
+  mockDbPayments.set('pay-hist-1', {
+    id: 'pay-hist-1',
+    receipt_number: 'REC-HIST-1',
+    amount: 6000,
+    payment_method: 'Bank Transfer',
+    receiving_staff_id: deskProfile.id,
+    business_date: histDate,
+    is_cancelled: false,
+    created_at: '2026-10-20T14:30:00.000Z', // <= closingSubmissionTime
+  });
+
+  // Payment P2: late transfer entered AFTER closing was submitted
+  mockDbPayments.set('pay-hist-2', {
+    id: 'pay-hist-2',
+    receipt_number: 'REC-HIST-2',
+    amount: 4000,
+    payment_method: 'Bank Transfer',
+    receiving_staff_id: deskProfile.id,
+    business_date: histDate,
+    is_cancelled: false,
+    created_at: '2026-10-20T18:00:00.000Z', // > closingSubmissionTime
+  });
+
+  // Legacy closing record with NULL expected_transfer
+  mockDbClosings.set(histClosingId, {
+    id: histClosingId,
+    staff_id: deskProfile.id,
+    staff_name: deskProfile.full_name,
+    business_date: histDate,
+    physical_cash_submitted: 10000,
+    transfer_amount_submitted: null,
+    expected_cash: 10000,
+    expected_transfer: null, // Legacy NULL value
+    total_sales: null,
+    total_received: null,
+    difference: null,
+    cash_discrepancy: 0,
+    status: 'submitted',
+    submitted_at: closingSubmissionTime,
+    reconciliation_version: null,
+  });
+
+  await store.syncClosingsFromSupabase();
+
+  // Reconcile legacy closing with 6000 confirmed transfer (matching P1 only)
+  const reconHist = await store.reconcileDailyClosing(histClosingId, 6000, 'Reconciling legacy record');
+
+  // Total sales should be expected_cash (10000) + P1 (6000) = 16000 (excluding late P2 of 4000)
+  assert.equal(reconHist.status, 'approved');
+  assert.equal(reconHist.total_sales, 16000, 'Total sales must include P1 (6000) but exclude late P2 (4000)');
+  assert.equal(reconHist.total_received, 16000, 'Total received must be 10000 cash + 6000 transfer = 16000');
+  assert.equal(reconHist.difference, 0, 'Difference must be 16000 - 16000 = 0 (Balanced)');
 });

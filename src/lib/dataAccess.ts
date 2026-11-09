@@ -492,6 +492,28 @@ export async function verifyDailyClosing(
   return { data: null, error: null };
 }
 
+/**
+ * Superuser reconciliation of a submitted daily closing with verified bank transfer amount.
+ * SQL signature: reconcile_daily_closing(p_closing_id uuid, p_actual_transfer numeric, p_notes text DEFAULT NULL) RETURNS void
+ */
+export async function reconcileDailyClosing(
+  closingId: string,
+  actualTransfer: number,
+  notes?: string,
+): Promise<RpcResult<null>> {
+  const client = getClient();
+  await assertAuthenticated();
+  const { error } = await client.rpc('reconcile_daily_closing', {
+    p_closing_id: closingId,
+    p_actual_transfer: actualTransfer,
+    p_notes: (notes !== undefined && notes !== null && notes.trim() !== '') ? notes.trim() : null,
+  });
+  if (error) {
+    return { data: null, error: new Error('Closing reconciliation failed: ' + error.message) };
+  }
+  return { data: null, error: null };
+}
+
 
 /**
  * Apply a correction to a previously submitted closing (superuser only).

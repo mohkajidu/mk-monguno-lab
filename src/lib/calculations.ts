@@ -127,16 +127,34 @@ export function calculateExpectedTransfer(
 }
 
 /**
- * Get current business date according to laboratory cutoff hour (default 0 / midnight).
+ * Get current business date in Africa/Lagos (WAT, UTC+1) according to laboratory cutoff hour (default 0 / midnight).
  */
-export function getBusinessDate(cutoffHour = 0): string {
-  const now = new Date();
-  if (now.getHours() < cutoffHour) {
-    // Falls into the previous business day
-    now.setDate(now.getDate() - 1);
+export function getBusinessDate(cutoffHour = 0, referenceDate = new Date()): string {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Lagos',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false,
+  });
+
+  const parts = formatter.formatToParts(referenceDate);
+  let year = parseInt(parts.find((p) => p.type === 'year')?.value || '1970', 10);
+  let month = parseInt(parts.find((p) => p.type === 'month')?.value || '1', 10);
+  let day = parseInt(parts.find((p) => p.type === 'day')?.value || '1', 10);
+  const hour = parseInt(parts.find((p) => p.type === 'hour')?.value || '0', 10);
+
+  // If the Africa/Lagos hour is earlier than the cutoff hour, it belongs to the previous business day
+  if (hour < cutoffHour) {
+    const d = new Date(Date.UTC(year, month - 1, day - 1));
+    year = d.getUTCFullYear();
+    month = d.getUTCMonth() + 1;
+    day = d.getUTCDate();
   }
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
+
+  const yyyy = String(year);
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
 }

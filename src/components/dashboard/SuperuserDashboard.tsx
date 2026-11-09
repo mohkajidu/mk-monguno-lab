@@ -72,12 +72,9 @@ export const SuperuserDashboard: React.FC<SuperuserDashboardProps> = ({
   onOpenPatientDetails,
 }) => {
   const settings = store.getSettings();
-  const [dateFrom, setDateFrom] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
-  });
-  const [dateTo, setDateTo] = useState<string>(getBusinessDate(settings.business_day_cutoff_hour));
+  const todayBusinessDate = getBusinessDate(settings.business_day_cutoff_hour);
+  const [dateFrom, setDateFrom] = useState<string>(todayBusinessDate);
+  const [dateTo, setDateTo] = useState<string>(todayBusinessDate);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Review Modal state for results submitted for review

@@ -26,6 +26,7 @@ import {
   verifyTransferGateway as rpcVerifyTransferGateway,
   submitDailyClosing as rpcSubmitDailyClosing,
   verifyDailyClosing as rpcVerifyDailyClosing,
+  reconcileDailyClosing as rpcReconcileDailyClosing,
   applyClosingCorrection as rpcApplyClosingCorrection,
   amendReleasedResult as rpcAmendReleasedResult,
   isReady as isSupabaseReady,
@@ -682,22 +683,30 @@ class Store {
     if (!isSupabaseReady() || !supabase) return;
     try {
       const [closingsRes, correctionsRes] = await Promise.all([
-        supabase.from('daily_closings').select('*').order('created_at', { ascending: false }),
+        supabase.from('daily_closings').select('*').order('submitted_at', { ascending: false }),
         supabase.from('closing_corrections').select('*').order('authorized_at', { ascending: false }),
       ]);
       if (closingsRes.error) {
         console.error('Failed to sync daily closings from Supabase:', closingsRes.error);
-        return;
+        throw new Error(`Failed to sync daily closings from Supabase: ${closingsRes.error.message}`);
       }
-      if (closingsRes.data && closingsRes.data.length > 0) {
+      if (correctionsRes.error) {
+        console.error('Failed to sync closing corrections from Supabase:', correctionsRes.error);
+        throw new Error(`Failed to sync closing corrections from Supabase: ${correctionsRes.error.message}`);
+      }
+      if (closingsRes.data) {
         const map = new Map(this.closings.map((c) => [c.id, c]));
         for (const c of closingsRes.data as DailyClosing[]) {
           map.set(c.id, { ...map.get(c.id), ...c });
         }
-        this.closings = Array.from(map.values());
+        this.closings = Array.from(map.values()).sort((a, b) => {
+          const diff = new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime();
+          if (diff !== 0) return diff;
+          return b.id.localeCompare(a.id);
+        });
         this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
       }
-      if (correctionsRes.data && correctionsRes.data.length > 0) {
+      if (correctionsRes.data) {
         const map = new Map(this.closingCorrections.map((cc) => [cc.id, cc]));
         for (const cc of correctionsRes.data as ClosingCorrection[]) {
           map.set(cc.id, { ...map.get(cc.id), ...cc });
@@ -708,6 +717,7 @@ class Store {
       this.notify();
     } catch (err) {
       console.error('Unexpected error syncing daily closings:', err);
+      throw err;
     }
   }
 
@@ -1504,6 +1514,85 @@ class Store {
   }
 
   /**
+   * Superuser reconciliation of a submitted daily closing with verified bank transfer amount.
+   */
+  public async reconcileDailyClosing(
+    closingId: string,
+    actualTransfer: number,
+    notes?: string
+  ): Promise<DailyClosing> {
+    if (!this.currentStaff || this.currentStaff.role !== 'superuser') {
+      throw new Error('Unauthorized: Only a superuser can reconcile daily closings.');
+    }
+    if (actualTransfer < 0 || isNaN(actualTransfer)) {
+      throw new Error('Actual bank transfer amount cannot be negative or invalid.');
+    }
+    const idx = this.closings.findIndex((c) => c.id === closingId);
+    if (idx === -1) throw new Error('Daily closing record not found.');
+    if (this.closings[idx].status === 'approved') {
+      throw new Error('Daily closing has already been reconciled and approved.');
+    }
+
+    const targetClosing = this.closings[idx];
+    const isEarlierSubmission = this.closings.some((c) => {
+      if (c.staff_id !== targetClosing.staff_id || c.business_date !== targetClosing.business_date || c.id === targetClosing.id) {
+        return false;
+      }
+      const cTime = new Date(c.submitted_at).getTime();
+      const targetTime = new Date(targetClosing.submitted_at).getTime();
+      return cTime > targetTime || (cTime === targetTime && c.id > targetClosing.id);
+    });
+    if (isEarlierSubmission) {
+      throw new Error('Daily closing is not the latest submission for this staff member and date. Only the latest submission can be reconciled.');
+    }
+
+    if (!isSupabaseReady() || !supabase) {
+      throw new Error('Supabase client is not configured or authenticated. Closing reconciliation requires an authoritative database connection.');
+    }
+
+    const result = await rpcReconcileDailyClosing(closingId, actualTransfer, notes);
+    if (result.error) throw result.error;
+
+    // Refresh from DB
+    const { data: closingRow } = await supabase.from('daily_closings').select('*').eq('id', closingId).single();
+    if (closingRow) {
+      this.closings[idx] = closingRow as DailyClosing;
+    } else {
+      const priorClosings = this.getClosingsForStaffAndDate(this.closings[idx].staff_id, this.closings[idx].business_date);
+      const cumulativeCash = sumMoney(...priorClosings.map((c) => c.physical_cash_submitted));
+      const expectedCash = this.closings[idx].expected_cash ?? 0;
+      const expectedTransfer = this.closings[idx].expected_transfer ?? 0;
+      const totalSales = sumMoney(expectedCash, expectedTransfer);
+      const totalReceived = sumMoney(cumulativeCash, actualTransfer);
+      const difference = subtractMoney(totalReceived, totalSales);
+
+      this.closings[idx] = {
+        ...this.closings[idx],
+        transfer_amount_submitted: actualTransfer,
+        total_sales: totalSales,
+        total_received: totalReceived,
+        difference: difference,
+        cash_discrepancy: subtractMoney(cumulativeCash, expectedCash),
+        status: 'approved',
+        reviewed_by: this.currentStaff.id,
+        reviewer_name: this.currentStaff.full_name,
+        reviewed_at: new Date().toISOString(),
+        review_notes: (notes !== undefined && notes !== null && notes.trim() !== '') ? notes : this.closings[idx].review_notes,
+        reconciliation_version: 2,
+      };
+    }
+    this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
+    this.logAudit('RECONCILE_DAILY_CLOSING', 'daily_closings', closingId, undefined, {
+      reviewed_by: this.currentStaff.id,
+      reviewer_name: this.currentStaff.full_name,
+      actual_transfer: actualTransfer,
+      notes: notes,
+    });
+    this.notify();
+    return this.closings[idx];
+  }
+
+  /**
    * Authorize a daily closing correction (superuser only).
    * Calls apply_closing_correction() RPC which verifies is_superuser(), locks the
    * closing row, inserts an immutable correction record, and updates the closing.
@@ -1629,8 +1718,8 @@ class Store {
     const targetStatus: TestResult['status'] = releaseDirectly
       ? 'released'
       : submitForReview
-      ? 'submitted_for_review'
-      : 'draft';
+        ? 'submitted_for_review'
+        : 'draft';
 
     const now = new Date().toISOString();
     const releasedBy = targetStatus === 'released' ? this.currentStaff.id : undefined;
