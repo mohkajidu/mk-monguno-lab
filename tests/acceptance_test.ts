@@ -3824,3 +3824,180 @@ await runTest('[RECON-13] Historical Fallback Boundaries: Legacy NULL values bou
   assert.equal(reconHist.total_received, 16000, 'Total received must be 10000 cash + 6000 transfer = 16000');
   assert.equal(reconHist.difference, 0, 'Difference must be 16000 - 16000 = 0 (Balanced)');
 });
+
+
+// ============================================================================
+// TASK 1, 2, 4, 6 ACCEPTANCE TESTS (ZERO CASH, IMMUTABILITY TOKEN, RESET INTEGRITY)
+// ============================================================================
+
+await runTest('[TASK1-ZERO-1] Zero Cash: submitDailyClosing accepts 0 and 0.00 cash', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  // Submit exact 0 cash
+  const closingZero = await store.submitDailyClosing(0, 5000);
+  assert.equal(closingZero.physical_cash_submitted, 0, 'Physical cash submitted must accept 0');
+  assert.equal(closingZero.transfer_amount_submitted, 5000, 'Transfer amount must be accepted');
+
+  // Submit decimal 0.00
+  const closingZeroDecimal = await store.submitDailyClosing(0.00, 0.00);
+  assert.equal(closingZeroDecimal.physical_cash_submitted, 0, 'Physical cash must accept 0.00');
+  store.setAuthenticatedStaff(adminProfile);
+});
+
+await runTest('[TASK1-ZERO-2] Zero Cash: Negative and invalid cash amounts are strictly rejected', async () => {
+  store.setAuthenticatedStaff(deskProfile);
+  // Test negative cash rejection
+  let threwNeg = false;
+  try {
+    await store.submitDailyClosing(-100, 0);
+  } catch (err: any) {
+    threwNeg = true;
+    assert.match(err.message, /negative/i, 'Must throw negative amount error');
+  }
+  assert.ok(threwNeg, 'Negative physical cash must be rejected');
+
+  // Test NaN rejection
+  let threwNaN = false;
+  try {
+    await store.submitDailyClosing(NaN, 0);
+  } catch (err: any) {
+    threwNaN = true;
+    assert.match(err.message, /invalid|negative/i, 'Must throw invalid amount error');
+  }
+  assert.ok(threwNaN, 'NaN physical cash must be rejected');
+  store.setAuthenticatedStaff(adminProfile);
+});
+
+await runTest('[TASK2-RECON-TOKEN-1] Reconciliation Immutability: Migration 20261118000000 enforces token architecture', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const migrationPath = path.resolve(process.cwd(), 'supabase/migrations/20261118000000_fix_daily_closing_reconciliation_immutability.sql');
+  assert.ok(fs.existsSync(migrationPath), 'Migration 20261118000000 must exist on disk');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+
+  // Invariant 1: Registers transaction authorization token
+  assert.ok(
+    sql.includes('INSERT INTO internal.closing_correction_authorizations') &&
+    sql.includes('p_closing_id') &&
+    sql.includes('pg_current_xact_id()::text'),
+    'reconcile_daily_closing must register transaction authorization token before updating closing'
+  );
+
+  // Invariant 2: Scoped cleanup of authorization token
+  assert.ok(
+    sql.includes('DELETE FROM internal.closing_correction_authorizations') &&
+    sql.includes('xact_id = pg_current_xact_id()::text') &&
+    sql.includes('closing_id = p_closing_id'),
+    'Token cleanup must be strictly scoped to current transaction and closing ID'
+  );
+
+  // Invariant 3: Level 1 and Level 5 concurrency locks are preserved
+  assert.ok(
+    sql.includes('staff_shift_mutex') && sql.includes('FOR UPDATE'),
+    'Locking hierarchy (mutex and row lock) must be preserved'
+  );
+
+  // Invariant 4: verify_daily_closing also registers and cleans up token
+  assert.ok(
+    sql.includes('verify_daily_closing') &&
+    sql.includes('DELETE FROM internal.closing_correction_authorizations'),
+    'verify_daily_closing must also implement token authorization'
+  );
+});
+
+await runTest('[TASK4-SEQUENCE-1] Patient Sequence: lab_settings.next_patient_seq is dynamic and positive', async () => {
+  const currentSettings = store.getSettings();
+  const dynamicSeq = currentSettings.next_patient_seq;
+  assert.ok(typeof dynamicSeq === 'number' && dynamicSeq > 0, 'Current next_patient_seq must be positive number');
+});
+
+await runTest('[TASK6-CACHE-INVALIDATION-1] Browser Cache: clearOperationalCache clears operational records while preserving patients and staff', async () => {
+  // Ensure store has patient and staff records
+  const patientsBefore = store.getPatients();
+  const staffBefore = store.getStaffMembers();
+  assert.ok(patientsBefore.length > 0, 'Patients must exist in store');
+  assert.ok(staffBefore.length > 0, 'Staff must exist in store');
+
+  // Execute operational cache wipe
+  store.clearOperationalCache();
+
+  // Assert operational collections are completely cleared
+  assert.equal(store.getVisits().length, 0, 'Visits must be cleared');
+  assert.equal(store.getLabTests().length, 0, 'Catalogue tests must be cleared');
+  assert.equal(store.getPayments().length, 0, 'Payments must be cleared');
+  assert.equal(store.getDailyClosings().length, 0, 'Daily closings must be cleared');
+
+  // Assert foundational records remain 100% intact
+  assert.equal(store.getPatients().length, patientsBefore.length, 'Patients must be preserved intact');
+  assert.equal(store.getStaffMembers().length, staffBefore.length, 'Staff profiles must be preserved intact');
+});
+
+
+// ============================================================================
+// SECOND-PASS HARDENING ACCEPTANCE TESTS (DEF-MIG-1 to DEF-RST-7)
+// ============================================================================
+
+await runTest('[2ND-PASS-MIG-1] Migration Hardening: Explicit conflict target and token ownership enforcement', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const migrationPath = path.resolve(process.cwd(), 'supabase/migrations/20261118000000_fix_daily_closing_reconciliation_immutability.sql');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+
+  // Verify explicit conflict target
+  assert.ok(
+    sql.includes('ON CONFLICT (closing_id, xact_id) DO NOTHING;'),
+    'Token registration must specify explicit conflict target (closing_id, xact_id)'
+  );
+
+  // Verify token ownership validation
+  assert.ok(
+    sql.includes('v_existing_authorizer IS DISTINCT FROM') &&
+    sql.includes('Authorization ownership conflict'),
+    'Migration must verify token authorizer matches caller and throw 42501 on conflict'
+  );
+});
+
+await runTest('[2ND-PASS-MIG-2] Migration Hardening: verify_daily_closing restores original P0001 exception and effective notes', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const migrationPath = path.resolve(process.cwd(), 'supabase/migrations/20261118000000_fix_daily_closing_reconciliation_immutability.sql');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+
+  // Verify P0001 exception restoration
+  assert.ok(
+    sql.includes('Daily closing % has already been verified and approved.') &&
+    sql.includes("USING ERRCODE = 'P0001'"),
+    'verify_daily_closing must restore original P0001 exception when already approved'
+  );
+
+  // Verify effective review notes logic
+  assert.ok(
+    sql.includes("v_effective_notes := COALESCE(NULLIF(trim(p_notes), ''), v_target_closing.review_notes);"),
+    'verify_daily_closing must restore original review notes preservation logic'
+  );
+
+  // Verify effective notes logged to audit trail
+  assert.ok(
+    sql.includes("'review_notes', v_effective_notes"),
+    'Audit log must record effective review notes rather than raw nullable parameter'
+  );
+});
+
+// ============================================================================
+// FOURTH-PASS IMMUTABILITY TOKEN ACCEPTANCE TEST (DEF-AUD1-1)
+// ============================================================================
+
+await runTest('[4TH-PASS-FIX1] Authorization Token Ownership: Post-insert query and SQLSTATE 42501 enforcement', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const migrationPath = path.resolve(process.cwd(), 'supabase/migrations/20261118000000_fix_daily_closing_reconciliation_immutability.sql');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+
+  // Pattern: INSERT ... ON CONFLICT (closing_id, xact_id) DO NOTHING followed by SELECT authorized_by
+  const reconcileTokenPattern = /INSERT INTO internal\.closing_correction_authorizations[\s\S]+?ON CONFLICT \(closing_id, xact_id\) DO NOTHING;[\s\S]+?SELECT authorized_by INTO v_existing_authorizer[\s\S]+?IF NOT FOUND OR v_existing_authorizer IS DISTINCT FROM v_reviewer_id THEN[\s\S]+?USING ERRCODE = '42501';/;
+  assert.ok(reconcileTokenPattern.test(sql), 'reconcile_daily_closing must execute post-insert SELECT token ownership check and raise 42501 on conflict or missing token');
+
+  const verifyTokenPattern = /INSERT INTO internal\.closing_correction_authorizations[\s\S]+?ON CONFLICT \(closing_id, xact_id\) DO NOTHING;[\s\S]+?SELECT authorized_by INTO v_existing_authorizer[\s\S]+?IF NOT FOUND OR v_existing_authorizer IS DISTINCT FROM v_verifier_id THEN[\s\S]+?USING ERRCODE = '42501';/;
+  assert.ok(verifyTokenPattern.test(sql), 'verify_daily_closing must execute post-insert SELECT token ownership check and raise 42501 on conflict or missing token');
+});
+
+console.log(`\nSummary: ${passedTests}/${totalTests} acceptance tests passed.`);

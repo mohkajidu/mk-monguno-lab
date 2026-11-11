@@ -44,9 +44,14 @@ export const NormalStaffClosingModal: React.FC<NormalStaffClosingModalProps> = (
     e.preventDefault();
     setError(null);
 
+    if (cashInput.trim() === '') {
+      setError('Please enter a cash amount (enter 0 if no physical cash was collected).');
+      return;
+    }
+
     const cash = parseFloat(cashInput);
-    if (isNaN(cash) || cash <= 0) {
-      setError('Please enter a valid, positive additional cash amount.');
+    if (isNaN(cash) || cash < 0) {
+      setError('Physical cash amount cannot be negative or invalid.');
       return;
     }
 
@@ -279,7 +284,7 @@ export const NormalStaffClosingModal: React.FC<NormalStaffClosingModalProps> = (
                   <input
                     type="number"
                     step="0.01"
-                    min="0.01"
+                    min="0"
                     placeholder="0.00"
                     value={cashInput}
                     onChange={(e) => setCashInput(e.target.value)}
@@ -303,7 +308,7 @@ export const NormalStaffClosingModal: React.FC<NormalStaffClosingModalProps> = (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <button
                   type="submit"
-                  disabled={isSubmitting || !cashInput}
+                  disabled={isSubmitting || cashInput.trim() === ''}
                   className="btn btn-primary btn-lg"
                   style={{ width: '100%', fontWeight: 700 }}
                 >

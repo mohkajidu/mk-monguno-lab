@@ -526,7 +526,7 @@ class Store {
         console.error('Failed to sync lab tests from Supabase:', error);
         return;
       }
-      if (data && data.length > 0) {
+      if (data) {
         this.tests = data.map((t: Record<string, unknown>) => ({
           id: String(t.id),
           code: String(t.code),
@@ -597,20 +597,12 @@ class Store {
         console.error('Failed to sync patient visits from Supabase:', visitsRes.error);
         return;
       }
-      if (visitsRes.data && visitsRes.data.length > 0) {
-        const map = new Map(this.visits.map((v) => [v.id, v]));
-        for (const v of visitsRes.data as PatientVisit[]) {
-          map.set(v.id, { ...map.get(v.id), ...v });
-        }
-        this.visits = Array.from(map.values());
+      if (visitsRes.data) {
+        this.visits = visitsRes.data as PatientVisit[];
         this.setItem(STORAGE_KEYS.VISITS, this.visits);
       }
-      if (orderedRes.data && orderedRes.data.length > 0) {
-        const map = new Map(this.orderedTests.map((o) => [o.id, o]));
-        for (const o of orderedRes.data as OrderedTest[]) {
-          map.set(o.id, { ...map.get(o.id), ...o });
-        }
-        this.orderedTests = Array.from(map.values());
+      if (orderedRes.data) {
+        this.orderedTests = orderedRes.data as OrderedTest[];
         this.setItem(STORAGE_KEYS.ORDERED_TESTS, this.orderedTests);
       }
       this.notify();
@@ -630,12 +622,8 @@ class Store {
         console.error('Failed to sync payments from Supabase:', error);
         return;
       }
-      if (data && data.length > 0) {
-        const map = new Map(this.payments.map((p) => [p.id, p]));
-        for (const p of data as Payment[]) {
-          map.set(p.id, { ...map.get(p.id), ...p });
-        }
-        this.payments = Array.from(map.values());
+      if (data) {
+        this.payments = data as Payment[];
         this.setItem(STORAGE_KEYS.PAYMENTS, this.payments);
       }
       this.notify();
@@ -652,12 +640,8 @@ class Store {
         console.error('Failed to sync test results from Supabase:', error);
         return;
       }
-      if (data && data.length > 0) {
-        const map = new Map(this.results.map((r) => [r.id, r]));
-        for (const r of data as TestResult[]) {
-          map.set(r.id, { ...map.get(r.id), ...r });
-        }
-        this.results = Array.from(map.values());
+      if (data) {
+        this.results = data as TestResult[];
         this.setItem(STORAGE_KEYS.RESULTS, this.results);
         this.notify();
       }
@@ -682,11 +666,7 @@ class Store {
         throw new Error(`Failed to sync closing corrections from Supabase: ${correctionsRes.error.message}`);
       }
       if (closingsRes.data) {
-        const map = new Map(this.closings.map((c) => [c.id, c]));
-        for (const c of closingsRes.data as DailyClosing[]) {
-          map.set(c.id, { ...map.get(c.id), ...c });
-        }
-        this.closings = Array.from(map.values()).sort((a, b) => {
+        this.closings = (closingsRes.data as DailyClosing[]).sort((a, b) => {
           const diff = new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime();
           if (diff !== 0) return diff;
           return b.id.localeCompare(a.id);
@@ -694,11 +674,7 @@ class Store {
         this.setItem(STORAGE_KEYS.CLOSINGS, this.closings);
       }
       if (correctionsRes.data) {
-        const map = new Map(this.closingCorrections.map((cc) => [cc.id, cc]));
-        for (const cc of correctionsRes.data as ClosingCorrection[]) {
-          map.set(cc.id, { ...map.get(cc.id), ...cc });
-        }
-        this.closingCorrections = Array.from(map.values());
+        this.closingCorrections = correctionsRes.data as ClosingCorrection[];
         this.setItem(STORAGE_KEYS.CLOSING_CORRECTIONS, this.closingCorrections);
       }
       this.notify();
@@ -2100,6 +2076,33 @@ class Store {
   // --- Audit Logs ---
   public getAuditLogs(): AuditLog[] {
     return [...this.auditLogs];
+  }
+
+  /**
+   * Clears operational caches (visits, orders, results, payments, closings, catalogue)
+   * while strictly preserving foundational records: patients, staff accounts, credentials,
+   * lab settings, import batches, and security/authentication audit logs.
+   */
+  public clearOperationalCache(): void {
+    this.visits = [];
+    this.tests = [];
+    this.priceHistory = [];
+    this.orderedTests = [];
+    this.payments = [];
+    this.closings = [];
+    this.closingCorrections = [];
+    this.results = [];
+    this.resultRevisions = [];
+    this.removeItem(STORAGE_KEYS.VISITS);
+    this.removeItem(STORAGE_KEYS.TESTS);
+    this.removeItem(STORAGE_KEYS.PRICE_HISTORY);
+    this.removeItem(STORAGE_KEYS.ORDERED_TESTS);
+    this.removeItem(STORAGE_KEYS.PAYMENTS);
+    this.removeItem(STORAGE_KEYS.CLOSINGS);
+    this.removeItem(STORAGE_KEYS.CLOSING_CORRECTIONS);
+    this.removeItem(STORAGE_KEYS.RESULTS);
+    this.removeItem(STORAGE_KEYS.RESULT_REVISIONS);
+    this.notify();
   }
 }
 
