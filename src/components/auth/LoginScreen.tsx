@@ -18,6 +18,7 @@ import {
   getStaffProfileForCurrentUser,
   signOut,
   resetPasswordForEmail,
+  normalizeEmail,
 } from '../../lib/dataAccess';
 import { store } from '../../lib/store';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -46,7 +47,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     setRecoveryError(null);
     setRecoveryMessage(null);
 
-    if (!recoveryEmail.trim()) {
+    const normalizedRecoveryEmail = normalizeEmail(recoveryEmail);
+    if (!normalizedRecoveryEmail) {
       setRecoveryError('Please enter your laboratory email address.');
       return;
     }
@@ -61,7 +63,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         return;
       }
 
-      const { error } = await resetPasswordForEmail(recoveryEmail.trim());
+      const { error } = await resetPasswordForEmail(normalizedRecoveryEmail);
       if (error) {
         if (error.message.toLowerCase().includes('rate') || error.message.toLowerCase().includes('limit')) {
           throw new Error('Too many recovery requests. Please wait a minute before requesting another link.');
@@ -84,7 +86,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!email.trim() || !password) {
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail || !password) {
       setErrorMessage('Please enter both your laboratory email and password.');
       return;
     }
@@ -95,7 +98,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       if (!isSupabaseConfigured) {
         // Offline / Unconfigured fallback for development
         const staffMembers = store.getStaffMembers();
-        const found = staffMembers.find((s) => s.email.toLowerCase() === email.trim().toLowerCase());
+        const found = staffMembers.find((s) => normalizeEmail(s.email) === normalizedEmail);
         if (!found || !found.is_active) {
           throw new Error('No active local staff profile matches this email.');
         }
@@ -104,24 +107,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         return;
       }
 
-      // Authoritative Supabase Auth
-      const { error: authError } = await signIn(email.trim(), password);
-      if (authError) {
-        throw new Error(authError.message);
+      // Authoritative Supabase Auth (email normalized; password preserved verbatim)
+      const { data: authenticatedUser, error: authError } = await signIn(normalizedEmail, password);
+      if (authError || !authenticatedUser) {
+        throw authError || new Error('Sign‑in failed: Authentication did not return an active user session.');
       }
 
       // Fetch active staff profile mapped to auth.uid()
-      const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
+      const { data: profile, error: profileError } = await getStaffProfileForCurrentUser(authenticatedUser);
       if (profileError || !profile) {
-        await signOut();
-        throw new Error(
-          profileError?.message ||
-            'Access Denied: Your account is authenticated, but no active laboratory staff profile is mapped to your identity.'
+        try {
+          await signOut({ localOnly: true });
+        } catch {
+          // Ignore secondary cleanup error so primary profile/RLS message surfaces cleanly
+        }
+        throw (
+          profileError ||
+          new Error(
+            'Access Denied (Profile/RLS): Your account is authenticated, but no active laboratory staff profile is mapped to your identity.'
+          )
         );
       }
 
       if (!profile.is_active) {
-        await signOut();
+        try {
+          await signOut({ localOnly: true });
+        } catch {
+          // Ignore secondary cleanup error
+        }
         throw new Error('Access Denied: Your laboratory staff profile is currently deactivated.');
       }
 
@@ -273,7 +286,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               <input
                 id="auth-email-input"
                 type="email"
+                inputMode="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="staff@mkmongunolab.org"
@@ -320,6 +337,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 id="auth-password-input"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
@@ -361,7 +381,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               <button
                 type="button"
                 onClick={() => {
-                  setRecoveryEmail(email.trim());
+                  setRecoveryEmail(normalizeEmail(email));
                   setRecoveryMessage(null);
                   setRecoveryError(null);
                   setShowRecoveryModal(true);
@@ -503,7 +523,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                         <input
                           id="recovery-email-input"
                           type="email"
+                          inputMode="email"
                           autoComplete="email"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           required
                           value={recoveryEmail}
                           onChange={(e) => setRecoveryEmail(e.target.value)}

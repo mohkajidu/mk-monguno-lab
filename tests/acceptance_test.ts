@@ -12,8 +12,16 @@ const storageMap = new Map<string, string>();
 };
 
 // Import Supabase test configuration helper
-import { setTestSupabaseClient, supabase } from '../src/lib/supabase.ts';
 import {
+  setTestSupabaseClient,
+  supabase,
+  createResilientAuthStorage,
+  clearCorruptedLocalAuthStorage,
+} from '../src/lib/supabase.ts';
+import {
+  signIn,
+  getStaffProfileForCurrentUser,
+  normalizeEmail,
   resetPasswordForEmail,
   updateUserPassword,
   adminCreateStaff,
@@ -3998,6 +4006,262 @@ await runTest('[4TH-PASS-FIX1] Authorization Token Ownership: Post-insert query 
 
   const verifyTokenPattern = /INSERT INTO internal\.closing_correction_authorizations[\s\S]+?ON CONFLICT \(closing_id, xact_id\) DO NOTHING;[\s\S]+?SELECT authorized_by INTO v_existing_authorizer[\s\S]+?IF NOT FOUND OR v_existing_authorizer IS DISTINCT FROM v_verifier_id THEN[\s\S]+?USING ERRCODE = '42501';/;
   assert.ok(verifyTokenPattern.test(sql), 'verify_daily_closing must execute post-insert SELECT token ownership check and raise 42501 on conflict or missing token');
+});
+
+// ============================================================================
+// CROSS-DEVICE AUTHENTICATION REGRESSION TESTS
+// ============================================================================
+
+await runTest('[AUTH-CROSS-1] Input Normalization: Mixed-case and whitespace emails normalized; password preserved byte-for-byte', async () => {
+  assert.equal(normalizeEmail('  KennethLazarusUba11@GMAIL.COM \t\n '), 'kennethlazarusuba11@gmail.com');
+
+  const prevClient = supabase;
+  let capturedSignInEmail: string | null = null;
+  let capturedSignInPassword: string | null = null;
+  let capturedResetEmail: string | null = null;
+
+  const spyClient = {
+    auth: {
+      signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
+        capturedSignInEmail = email;
+        capturedSignInPassword = password;
+        return { data: { user: { id: 'auth-norm-01', email } }, error: null };
+      },
+      resetPasswordForEmail: async (email: string) => {
+        capturedResetEmail = email;
+        return { data: {}, error: null };
+      },
+    },
+  };
+
+  setTestSupabaseClient(spyClient, true);
+  try {
+    const rawPassword = '  SecRet! Pass 123  ';
+    const signInRes = await signIn('  KennethLazarusUba11@GMAIL.COM  ', rawPassword);
+    assert.equal(signInRes.error, null, 'Normalized sign-in must succeed');
+    assert.equal(capturedSignInEmail, 'kennethlazarusuba11@gmail.com', 'Sign-in email must be trimmed and lowercased');
+    assert.equal(capturedSignInPassword, rawPassword, 'Password must remain byte-for-byte unchanged');
+
+    const resetRes = await resetPasswordForEmail('  StaffMember@MKMongunoLab.org \n', 'https://mk-monguno-lab.onrender.com');
+    assert.equal(resetRes.error, null, 'Password recovery must normalize email');
+    assert.equal(capturedResetEmail, 'staffmember@mkmongunolab.org', 'Recovery email must be trimmed and lowercased');
+  } finally {
+    setTestSupabaseClient(prevClient, true);
+  }
+});
+
+await runTest('[AUTH-CROSS-2] Validation & Auth Failures: Empty credentials rejected and invalid credentials distinguished from profile/RLS errors', async () => {
+  const prevClient = supabase;
+  let signInCalls = 0;
+
+  const rejectClient = {
+    auth: {
+      signInWithPassword: async () => {
+        signInCalls++;
+        return { data: { user: null }, error: { message: 'Invalid login credentials' } };
+      },
+    },
+  };
+
+  setTestSupabaseClient(rejectClient, true);
+  try {
+    const emptyEmailRes = await signIn('   ', 'ValidPass123!');
+    assert.ok(emptyEmailRes.error !== null, 'Whitespace-only email must be rejected');
+    assert.equal(signInCalls, 0, 'Empty email must not invoke Supabase signInWithPassword');
+
+    const emptyPassRes = await signIn('staff@mkmongunolab.org', '');
+    assert.ok(emptyPassRes.error !== null, 'Empty password must be rejected');
+    assert.equal(signInCalls, 0, 'Empty password must not invoke Supabase signInWithPassword');
+
+    const invalidCredsRes = await signIn('User@MkMongunoLab.org', 'WrongPassword!');
+    assert.equal(signInCalls, 1, 'Valid non-empty inputs must reach Supabase Auth');
+    assert.ok(invalidCredsRes.error !== null, 'Invalid credentials must fail');
+    assert.match(invalidCredsRes.error!.message, /^Sign‑in failed: Invalid login credentials/i, 'Auth failure must surface Sign-in failed prefix cleanly');
+  } finally {
+    setTestSupabaseClient(prevClient, true);
+  }
+});
+
+await runTest('[AUTH-CROSS-3] Staff Profile Lookup & Role Parity: Valid auth loads linked staff profile without creating duplicates', async () => {
+  const prevClient = supabase;
+  const prevStaff = store.getCurrentStaff();
+  const prevStaffList = store.getStaffMembers();
+
+  const staffRow = {
+    id: 'staff-uuid-cross-01',
+    auth_user_id: 'auth-uuid-cross-01',
+    email: 'cross.staff@mkmongunolab.org',
+    full_name: 'Cross Device Staff',
+    role: 'normal_user' as const,
+    is_active: true,
+    can_enter_results: true,
+    can_review_results: false,
+    can_add_lab_tests: false,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  const authProfileClient = {
+    auth: {
+      signInWithPassword: async ({ email }: { email: string }) => ({
+        data: { user: { id: 'auth-uuid-cross-01', email } },
+        error: null,
+      }),
+      getUser: async () => ({
+        data: { user: { id: 'auth-uuid-cross-01', email: 'cross.staff@mkmongunolab.org' } },
+        error: null,
+      }),
+    },
+    from: (table: string) => {
+      assert.equal(table, 'staff_profiles');
+      return {
+        select: () => ({
+          eq: (_col1: string, val1: unknown) => ({
+            eq: (_col2: string, val2: unknown) => ({
+              single: async () => {
+                if (val1 === staffRow.auth_user_id && val2 === true) {
+                  return { data: staffRow, error: null };
+                }
+                return { data: null, error: { code: 'PGRST116', message: 'No rows found' } };
+              },
+            }),
+          }),
+        }),
+      };
+    },
+  };
+
+  setTestSupabaseClient(authProfileClient, true);
+  try {
+    const authRes = await signIn('  Cross.Staff@MKMongunoLab.org ', 'ExactPass!2026');
+    assert.equal(authRes.error, null, 'Valid credentials must pass Supabase Auth');
+
+    const profileRes = await getStaffProfileForCurrentUser(authRes.data);
+    assert.equal(profileRes.error, null, 'Linked active staff profile must load cleanly');
+    assert.equal(profileRes.data?.id, staffRow.id);
+    assert.equal(profileRes.data?.role, 'normal_user');
+
+    store.setAuthenticatedStaff(profileRes.data!);
+    store.setAuthenticatedStaff(profileRes.data!);
+    const matchingProfiles = store.getStaffMembers().filter((s) => s.id === staffRow.id);
+    assert.equal(matchingProfiles.length, 1, 'Repeated auth profile application must never create duplicate staff records');
+  } finally {
+    store.setStaffMembers(prevStaffList);
+    store.setAuthenticatedStaff(prevStaff);
+    setTestSupabaseClient(prevClient, true);
+  }
+});
+
+await runTest('[AUTH-CROSS-4] Profile/RLS Denial: Missing, inactive, RLS-blocked, and transient network failures remain strictly classified', async () => {
+  const prevClient = supabase;
+  let mockQueryOutcome: { data: any; error: any } = {
+    data: null,
+    error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+  };
+
+  const profileOutcomeClient = {
+    auth: {
+      getUser: async () => ({ data: { user: { id: 'auth-missing-01' } }, error: null }),
+    },
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            single: async () => mockQueryOutcome,
+          }),
+        }),
+      }),
+    }),
+  };
+
+  setTestSupabaseClient(profileOutcomeClient, true);
+  try {
+    const missingRes = await getStaffProfileForCurrentUser();
+    assert.equal(missingRes.data, null);
+    assert.equal(missingRes.failureReason, 'profile_missing_or_inactive');
+    assert.match(missingRes.error!.message, /Access Denied \(Profile\/RLS\)/);
+
+    mockQueryOutcome = {
+      data: null,
+      error: { code: '42501', message: 'permission denied for table staff_profiles' },
+    };
+    const rlsRes = await getStaffProfileForCurrentUser();
+    assert.equal(rlsRes.data, null);
+    assert.equal(rlsRes.failureReason, 'rls_or_permission');
+    assert.match(rlsRes.error!.message, /Access Denied \(RLS\)/);
+
+    mockQueryOutcome = {
+      data: null,
+      error: { message: 'TypeError: Failed to fetch' },
+    };
+    const netRes = await getStaffProfileForCurrentUser();
+    assert.equal(netRes.data, null);
+    assert.equal(netRes.failureReason, 'database_or_network');
+    assert.match(netRes.error!.message, /Staff Profile Lookup Failed/);
+  } finally {
+    setTestSupabaseClient(prevClient, true);
+  }
+});
+
+await runTest('[AUTH-CROSS-5] Resilient Storage & Session Recovery: Malformed local tokens purged and restricted storage falls back safely', () => {
+  // 1. Corrupt localStorage token self-heals on read without blocking login
+  const corruptBacking = new Map<string, string>([
+    ['sb-xwgklvagvbszvhfnaayl-auth-token', '{corrupt-json'],
+    ['mk_lab_settings', '{"id":"default"}'],
+  ]);
+  const storageAdapter = createResilientAuthStorage({
+    getItem: (k) => corruptBacking.get(k) ?? null,
+    setItem: (k, v) => { corruptBacking.set(k, v); },
+    removeItem: (k) => { corruptBacking.delete(k); },
+  });
+  assert.equal(storageAdapter.getItem('sb-xwgklvagvbszvhfnaayl-auth-token'), null, 'Corrupt auth token must return null');
+  assert.equal(corruptBacking.has('sb-xwgklvagvbszvhfnaayl-auth-token'), false, 'Corrupt auth token must be deleted from backing storage');
+  assert.equal(storageAdapter.getItem('mk_lab_settings'), '{"id":"default"}', 'Non-auth keys must remain untouched');
+
+  // 2. Restricted browser storage (e.g., iOS private browsing SecurityError) falls back seamlessly to memory
+  const throwingAdapter = createResilientAuthStorage({
+    getItem: () => { throw new Error('SecurityError'); },
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => { throw new Error('SecurityError'); },
+  });
+  throwingAdapter.setItem('sb-xwgklvagvbszvhfnaayl-auth-token', '{"access_token":"abc"}');
+  assert.equal(
+    throwingAdapter.getItem('sb-xwgklvagvbszvhfnaayl-auth-token'),
+    '{"access_token":"abc"}',
+    'In-memory fallback must persist session when localStorage throws'
+  );
+  throwingAdapter.removeItem('sb-xwgklvagvbszvhfnaayl-auth-token');
+  assert.equal(throwingAdapter.getItem('sb-xwgklvagvbszvhfnaayl-auth-token'), null);
+
+  // 3. Global cleanup helper purges broken sb-*-auth-token only
+  localStorage.setItem('sb-xwgklvagvbszvhfnaayl-auth-token', 'not-valid-json');
+  localStorage.setItem('mk_lab_preserve_test', 'keep-me');
+  clearCorruptedLocalAuthStorage();
+  assert.equal(localStorage.getItem('sb-xwgklvagvbszvhfnaayl-auth-token'), null);
+  assert.equal(localStorage.getItem('mk_lab_preserve_test'), 'keep-me');
+  localStorage.removeItem('mk_lab_preserve_test');
+});
+
+await runTest('[AUTH-CROSS-6] Mobile Input & Session Lifecycle Hardening: Keyboard attributes, storage config, and race guards', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+
+  const loginCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/auth/LoginScreen.tsx'), 'utf8');
+  assert.match(loginCode, /id="auth-email-input"[\s\S]*?inputMode="email"[\s\S]*?autoCapitalize="none"[\s\S]*?autoCorrect="off"[\s\S]*?spellCheck=\{false\}/);
+  assert.match(loginCode, /id="auth-password-input"[\s\S]*?autoCapitalize="none"[\s\S]*?autoCorrect="off"[\s\S]*?spellCheck=\{false\}/);
+  assert.match(loginCode, /id="recovery-email-input"[\s\S]*?inputMode="email"[\s\S]*?autoCapitalize="none"[\s\S]*?autoCorrect="off"[\s\S]*?spellCheck=\{false\}/);
+  assert.ok(!/password\s*\.\s*(trim|toLowerCase|toUpperCase)\s*\(/.test(loginCode), 'LoginScreen must never transform password characters');
+
+  const recoveryModalCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/auth/PasswordUpdateModal.tsx'), 'utf8');
+  assert.match(recoveryModalCode, /autoComplete="new-password"[\s\S]*?autoCapitalize="none"[\s\S]*?autoCorrect="off"[\s\S]*?spellCheck=\{false\}/);
+
+  const supabaseCode = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/supabase.ts'), 'utf8');
+  assert.ok(supabaseCode.includes('persistSession: true') && supabaseCode.includes('autoRefreshToken: true') && supabaseCode.includes('detectSessionInUrl: true'));
+  assert.ok(supabaseCode.includes('createResilientAuthStorage()'));
+
+  const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(appCode.includes('let syncSeq = 0;') && appCode.includes("failureReason === 'database_or_network'"));
+  assert.ok(appCode.includes("event === 'INITIAL_SESSION'") && appCode.includes("event === 'TOKEN_REFRESHED'"));
 });
 
 console.log(`\nSummary: ${passedTests}/${totalTests} acceptance tests passed.`);

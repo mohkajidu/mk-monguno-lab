@@ -17,6 +17,29 @@ interface RpcResult<T> {
   error: Error | null;
 }
 
+export type ProfileLookupFailureReason =
+  | 'unauthenticated'
+  | 'profile_missing_or_inactive'
+  | 'rls_or_permission'
+  | 'database_or_network';
+
+export interface StaffProfileLookupResult extends RpcResult<StaffProfile> {
+  failureReason?: ProfileLookupFailureReason;
+}
+
+/**
+ * Normalizes staff email addresses consistently across login and recovery flows
+ * without touching passwords.
+ */
+export function normalizeEmail(email: string): string {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+}
+
+function isLikelyNetworkError(message?: string): boolean {
+  if (!message) return false;
+  return /network|failed to fetch|fetch|load failed|timeout|timed out|abort|offline/i.test(message);
+}
+
 function getClient() {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase client is not configured. Check environment variables.');
@@ -40,16 +63,40 @@ async function assertAuthenticated(): Promise<Session> {
 // ---------- Auth Helpers ----------
 export async function signIn(email: string, password: string): Promise<RpcResult<User>> {
   const client = getClient();
-  const { data, error } = await client.auth.signInWithPassword({ email, password });
-  if (error) {
-    return { data: null, error: new Error('Sign‑in failed: ' + error.message) };
+  const normalizedEmail = normalizeEmail(email);
+
+  if (!normalizedEmail || !password) {
+    return {
+      data: null,
+      error: new Error('Sign‑in failed: Please enter both your laboratory email and password.'),
+    };
   }
-  return { data: data.user, error: null };
+
+  try {
+    // Password is passed verbatim without trimming or case folding.
+    const { data, error } = await client.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    });
+    if (error) {
+      return { data: null, error: new Error('Sign‑in failed: ' + error.message) };
+    }
+    if (!data?.user) {
+      return {
+        data: null,
+        error: new Error('Sign‑in failed: Authentication completed without an active user session.'),
+      };
+    }
+    return { data: data.user, error: null };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: new Error('Sign‑in failed: ' + msg) };
+  }
 }
 
-export async function signOut(): Promise<RpcResult<null>> {
+export async function signOut(options?: { localOnly?: boolean }): Promise<RpcResult<null>> {
   const client = getClient();
-  const { error } = await client.auth.signOut();
+  const { error } = await client.auth.signOut(options?.localOnly ? { scope: 'local' } : undefined);
   if (error) {
     return { data: null, error: new Error('Sign‑out failed: ' + error.message) };
   }
@@ -70,13 +117,18 @@ export async function resetPasswordForEmail(
   redirectTo?: string
 ): Promise<RpcResult<null>> {
   const client = getClient();
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
+    return { data: null, error: new Error('Please enter a valid email address.') };
+  }
+
   const defaultRedirect =
     typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
       : 'https://mk-monguno-lab.onrender.com';
   const targetRedirect = redirectTo || defaultRedirect;
 
-  const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+  const { error } = await client.auth.resetPasswordForEmail(normalizedEmail, {
     redirectTo: targetRedirect,
   });
 
@@ -97,29 +149,117 @@ export async function updateUserPassword(newPassword: string): Promise<RpcResult
 
 /**
  * Fetch the active staff profile mapped to the authenticated Supabase user (auth.uid()).
- * Relies on public.staff_profiles.auth_user_id = auth.uid().
+ * Relies on public.staff_profiles.auth_user_id = auth.uid() under database RLS, and
+ * distinguishes missing/inactive profile or RLS rejections from transient network errors.
  */
-export async function getStaffProfileForCurrentUser(): Promise<RpcResult<StaffProfile>> {
+export async function getStaffProfileForCurrentUser(
+  verifiedUser?: User | null
+): Promise<StaffProfileLookupResult> {
   const client = getClient();
-  const { data: { user }, error: userError } = await client.auth.getUser();
-  if (userError || !user) {
-    return { data: null, error: userError ? new Error(userError.message) : new Error('No active user session') };
+  let user: User | null = verifiedUser ?? null;
+
+  if (!user) {
+    try {
+      const { data: { user: fetchedUser }, error: userError } = await client.auth.getUser();
+      if (userError) {
+        return {
+          data: null,
+          error: new Error(
+            isLikelyNetworkError(userError.message)
+              ? 'Staff Profile Lookup Failed: ' + userError.message
+              : 'Session verification failed: ' + userError.message
+          ),
+          failureReason: isLikelyNetworkError(userError.message)
+            ? 'database_or_network'
+            : 'unauthenticated',
+        };
+      }
+      user = fetchedUser ?? null;
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        data: null,
+        error: new Error('Staff Profile Lookup Failed: ' + msg),
+        failureReason: isLikelyNetworkError(msg) ? 'database_or_network' : 'unauthenticated',
+      };
+    }
   }
-  const { data, error } = await client
-    .from('staff_profiles')
-    .select('*')
-    .eq('auth_user_id', user.id)
-    .eq('is_active', true)
-    .single();
-  if (error || !data) {
+
+  if (!user) {
     return {
       data: null,
-      error: error
-        ? new Error('Failed to load staff profile: ' + error.message)
-        : new Error('No active staff profile linked to this authenticated account.'),
+      error: new Error('No active user session'),
+      failureReason: 'unauthenticated',
     };
   }
-  return { data: data as StaffProfile, error: null };
+
+  try {
+    const { data, error } = await client
+      .from('staff_profiles')
+      .select('*')
+      .eq('auth_user_id', user.id)
+      .eq('is_active', true)
+      .single();
+
+    if (error) {
+      const code = (error as { code?: string }).code;
+      const msg = error.message || 'Unknown staff profile lookup error';
+
+      if (code === 'PGRST116') {
+        return {
+          data: null,
+          error: new Error(
+            'Access Denied (Profile/RLS): Your account is authenticated, but no active laboratory staff profile is mapped to your identity.'
+          ),
+          failureReason: 'profile_missing_or_inactive',
+        };
+      }
+
+      if (code === '42501' || /permission denied|row-level security|rls|unauthorized|forbidden/i.test(msg)) {
+        return {
+          data: null,
+          error: new Error(
+            'Access Denied (RLS): Database security policy denied access to your laboratory staff profile.'
+          ),
+          failureReason: 'rls_or_permission',
+        };
+      }
+
+      return {
+        data: null,
+        error: new Error('Staff Profile Lookup Failed: ' + msg),
+        failureReason: 'database_or_network',
+      };
+    }
+
+    if (!data) {
+      return {
+        data: null,
+        error: new Error(
+          'Access Denied (Profile/RLS): No active staff profile linked to this authenticated account.'
+        ),
+        failureReason: 'profile_missing_or_inactive',
+      };
+    }
+
+    const profile = data as StaffProfile;
+    if (!profile.is_active) {
+      return {
+        data: null,
+        error: new Error('Access Denied (Profile/RLS): Your laboratory staff profile is currently deactivated.'),
+        failureReason: 'profile_missing_or_inactive',
+      };
+    }
+
+    return { data: profile, error: null };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      data: null,
+      error: new Error('Staff Profile Lookup Failed: ' + msg),
+      failureReason: 'database_or_network',
+    };
+  }
 }
 
 // ---------- Staff Provisioning & Management (Superuser) ----------

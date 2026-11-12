@@ -4,7 +4,7 @@ import './styles/index.css';
 
 import { store } from './lib/store';
 import { signOut, getStaffProfileForCurrentUser } from './lib/dataAccess';
-import { supabase, isSupabaseConfigured } from './lib/supabase';
+import { supabase, isSupabaseConfigured, clearCorruptedLocalAuthStorage } from './lib/supabase';
 import type { StaffProfile, LabSettings, PatientVisit, Patient } from './types';
 
 // Layout & Auth
@@ -89,6 +89,36 @@ function App() {
     return unsub;
   }, []);
 
+  const currentStaffRef = useRef<StaffProfile | null>(currentStaff);
+  const isPasswordRecoveryRef = useRef<boolean>(isPasswordRecoveryActive);
+
+  useEffect(() => {
+    currentStaffRef.current = currentStaff;
+  }, [currentStaff]);
+
+  useEffect(() => {
+    isPasswordRecoveryRef.current = isPasswordRecoveryActive;
+  }, [isPasswordRecoveryActive]);
+
+  const applyAuthenticatedStaff = useCallback((profile: StaffProfile) => {
+    const existing = store.getCurrentStaff();
+    const isSameProfile =
+      existing &&
+      existing.id === profile.id &&
+      existing.auth_user_id === profile.auth_user_id &&
+      existing.role === profile.role &&
+      existing.is_active === profile.is_active &&
+      existing.can_enter_results === profile.can_enter_results &&
+      existing.can_review_results === profile.can_review_results &&
+      existing.can_add_lab_tests === profile.can_add_lab_tests;
+
+    if (!isSameProfile) {
+      store.setAuthenticatedStaff(profile);
+    }
+    currentStaffRef.current = profile;
+    setCurrentStaff(profile);
+  }, []);
+
   // Supabase Auth session synchronization & authoritative profile verification
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -97,48 +127,81 @@ function App() {
     }
 
     let isMounted = true;
+    // Monotonic sequence prevents slower initial getSession or overlapping auth events from overwriting newer state.
+    let syncSeq = 0;
+
+    // Self-heal any corrupted auth-token JSON before reading local session state
+    clearCorruptedLocalAuthStorage();
+
+    const clearLocalSessionSafely = async () => {
+      clearCorruptedLocalAuthStorage();
+      try {
+        await signOut({ localOnly: true });
+      } catch {
+        // Ignore secondary cleanup errors on expired/corrupt local tokens
+      }
+      if (isMounted) {
+        store.setAuthenticatedStaff(null);
+        currentStaffRef.current = null;
+        setCurrentStaff(null);
+      }
+    };
 
     // 1. Initial session check: Wait for getSession to resolve before showing UI
+    const startupSeq = ++syncSeq;
     supabase.auth
       .getSession()
       .then(async ({ data: { session }, error: sessionError }) => {
-        if (!isMounted) return;
+        if (!isMounted || startupSeq !== syncSeq) return;
 
-        if (sessionError || !session) {
+        if (sessionError) {
+          await clearLocalSessionSafely();
+          if (isMounted && startupSeq === syncSeq) {
+            setIsAuthChecking(false);
+          }
+          return;
+        }
+
+        if (!session) {
           store.setAuthenticatedStaff(null);
+          currentStaffRef.current = null;
           setCurrentStaff(null);
           setIsAuthChecking(false);
           return;
         }
 
         try {
-          const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
-          if (!isMounted) return;
+          const { data: profile, error: profileError, failureReason } =
+            await getStaffProfileForCurrentUser(session.user);
+          if (!isMounted || startupSeq !== syncSeq) return;
 
           if (profile && profile.is_active && !profileError) {
-            store.setAuthenticatedStaff(profile);
-            setCurrentStaff(profile);
-          } else {
-            // Fail closed: Auth user exists in Supabase Auth, but has no active lab staff record
-            await signOut();
+            applyAuthenticatedStaff(profile);
+          } else if (failureReason === 'database_or_network') {
+            // Transient network error on cold start: fail closed to LoginScreen without destroying refresh tokens
             store.setAuthenticatedStaff(null);
+            currentStaffRef.current = null;
             setCurrentStaff(null);
+          } else {
+            // Definitive auth/profile/RLS rejection: clear stale local session cleanly
+            await clearLocalSessionSafely();
           }
         } catch {
-          if (isMounted) {
+          if (isMounted && startupSeq === syncSeq) {
             store.setAuthenticatedStaff(null);
+            currentStaffRef.current = null;
             setCurrentStaff(null);
           }
         } finally {
-          if (isMounted) {
+          if (isMounted && startupSeq === syncSeq) {
             setIsAuthChecking(false);
           }
         }
       })
-      .catch(() => {
-        if (isMounted) {
-          store.setAuthenticatedStaff(null);
-          setCurrentStaff(null);
+      .catch(async () => {
+        if (!isMounted || startupSeq !== syncSeq) return;
+        await clearLocalSessionSafely();
+        if (isMounted && startupSeq === syncSeq) {
           setIsAuthChecking(false);
         }
       });
@@ -148,27 +211,53 @@ function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!isMounted) return;
+      const eventSeq = ++syncSeq;
 
       if (event === 'PASSWORD_RECOVERY') {
+        isPasswordRecoveryRef.current = true;
         setIsPasswordRecoveryActive(true);
         setIsAuthChecking(false);
         return;
       }
 
       if (event === 'SIGNED_OUT' || !session) {
+        isPasswordRecoveryRef.current = false;
         store.setAuthenticatedStaff(null);
+        currentStaffRef.current = null;
         setCurrentStaff(null);
         setIsPasswordRecoveryActive(false);
         setIsAuthChecking(false);
-      } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-        const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
-        if (!isMounted) return;
+        return;
+      }
+
+      if (isPasswordRecoveryRef.current && event !== 'USER_UPDATED') {
+        setIsAuthChecking(false);
+        return;
+      }
+
+      if (
+        event === 'INITIAL_SESSION' ||
+        event === 'SIGNED_IN' ||
+        event === 'TOKEN_REFRESHED' ||
+        event === 'USER_UPDATED'
+      ) {
+        const { data: profile, error: profileError, failureReason } =
+          await getStaffProfileForCurrentUser(session.user);
+        if (!isMounted || eventSeq !== syncSeq) return;
 
         if (profile && profile.is_active && !profileError) {
-          store.setAuthenticatedStaff(profile);
-          setCurrentStaff(profile);
+          applyAuthenticatedStaff(profile);
+        } else if (
+          failureReason === 'database_or_network' &&
+          currentStaffRef.current?.auth_user_id === session.user.id
+        ) {
+          // Preserve active session if background TOKEN_REFRESHED hits a transient mobile network blip
         } else {
+          if (event !== 'SIGNED_IN') {
+            clearCorruptedLocalAuthStorage();
+          }
           store.setAuthenticatedStaff(null);
+          currentStaffRef.current = null;
           setCurrentStaff(null);
         }
         setIsAuthChecking(false);
@@ -179,13 +268,18 @@ function App() {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [applyAuthenticatedStaff]);
 
   const handleSignOut = async () => {
     if (isSupabaseConfigured) {
-      await signOut();
+      try {
+        await signOut();
+      } catch {
+        clearCorruptedLocalAuthStorage();
+      }
     }
     store.setAuthenticatedStaff(null);
+    currentStaffRef.current = null;
     setCurrentStaff(null);
   };
 
@@ -372,17 +466,19 @@ function App() {
         <PasswordUpdateModal
           isOpen={true}
           onSuccess={async () => {
+            isPasswordRecoveryRef.current = false;
             setIsPasswordRecoveryActive(false);
-            const { data: profile } = await getStaffProfileForCurrentUser();
-            if (profile && profile.is_active) {
-              store.setAuthenticatedStaff(profile);
-              setCurrentStaff(profile);
+            const { data: profile, error: profileError } = await getStaffProfileForCurrentUser();
+            if (profile && profile.is_active && !profileError) {
+              applyAuthenticatedStaff(profile);
             } else {
               store.setAuthenticatedStaff(null);
+              currentStaffRef.current = null;
               setCurrentStaff(null);
             }
           }}
           onCancel={async () => {
+            isPasswordRecoveryRef.current = false;
             setIsPasswordRecoveryActive(false);
             await handleSignOut();
           }}
@@ -396,8 +492,7 @@ function App() {
     return (
       <LoginScreen
         onLoginSuccess={(staff) => {
-          store.setAuthenticatedStaff(staff);
-          setCurrentStaff(staff);
+          applyAuthenticatedStaff(staff);
         }}
       />
     );

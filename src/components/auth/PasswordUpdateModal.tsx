@@ -140,6 +140,9 @@ export const PasswordUpdateModal: React.FC<PasswordUpdateModalProps> = ({
                     required
                     autoFocus
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="••••••••••••"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
@@ -166,6 +169,9 @@ export const PasswordUpdateModal: React.FC<PasswordUpdateModalProps> = ({
                     type="password"
                     required
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="••••••••••••"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
